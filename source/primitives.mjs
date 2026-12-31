@@ -4,29 +4,62 @@
 // states the same promises as cases, which UIProof's own browser lane checks.
 import {Refusal} from "./bind.mjs";
 
-export const VERSION = "uiproof.primitives/7";
+export const VERSION = "uiproof.primitives/18";
+const CAN_BE_DISABLED = ["button", "input", "textarea", "select"];
 const FOLLOWING = 4, PRECEDING = 2;
-const CONTROLS = ["button", "input", "textarea"], FIELDS = ["input", "textarea"]; // what takes the focus by itself
+// The data-* spellings in the shipped HTML are lower-case. Only a dash
+// followed by a lower-case ASCII letter becomes camel case.
+const dataKey = (name) => name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+const dataAttribute = (key) => "data-" + key.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+// The supported grammar deliberately excludes prototype properties: a real
+// DOMStringMap exposes inherited members when the corresponding attribute is
+// missing. This contract only promises independent attribute state.
+const validDataName = (name) => typeof name === "string" && name.startsWith("data-") && name.length > 5
+  && !/[^a-z0-9_.:-]/.test(name.slice(5)) && !Object.hasOwn(Object.prototype, dataKey(name));
+const CONTROLS = ["button", "input", "textarea"], FIELDS = ["input", "textarea", "select"];
+const CHECKABLE = ["radio", "checkbox"];
+const INPUT_TYPES = ["hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week", "time", "datetime-local", "number", "range", "color", ...CHECKABLE, "file", "submit", "image", "reset", "button"];
+const normalizedInputType = (type) => { const lower = (type ?? "text").toLowerCase(); return INPUT_TYPES.includes(lower) ? lower : "text"; };
+const inputType = (self) => self.tag === "input" ? normalizedInputType(self.type) : "";
+const checkable = (self) => CHECKABLE.includes(inputType(self)); // what takes the focus by itself
 
 // selector compiles the part of CSS the contract covers: #id, .class, tag, *,
 // [name], [name="value"], :not(...), :scope, the child and descendant
 // combinators, and lists. of(element) gives an element's state.
 function selector(text, of, refuse) {
   const bad = () => refuse(`selector ${text} is not in ${VERSION}`);
-  const attribute = (self, name) => name.startsWith("data-") ? self.dataset[name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] : name === "id" ? self.id || undefined : name === "class" ? self.classes.join(" ") : self.attributes.get(name);
+  const attribute = (self, name) => {
+    if (/^data-/i.test(name)) {
+      if (!validDataName(name)) throw bad();
+      return self.dataset[dataKey(name)];
+    }
+    return name === "id" ? self.id || undefined : name === "class" ? self.classes.join(" ") : self.attributes.get(name);
+  };
   const compound = (part) => {
     const tests = [];
     let rest = part;
     while (rest) {
-      const m = /^(?:\*|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"\\]*)")?\]|:not\(([^()]+)\)|(:scope)|([a-z][a-z0-9]*))/.exec(rest);
+      const m = /^(?:\*|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"\\]*)")?\]|:not\(([^()]+)\)|(:scope)|([a-z][a-z0-9]*)|(:popover-open)|(:checked))/.exec(rest);
       if (!m || (m[7] && rest !== part)) throw bad();
-      const [all, id, name, attr, value, not, scope, tag] = m;
+      const [all, id, name, attr, value, not, scope, tag, popped, checked] = m;
       if (id) tests.push((self) => self.id === id);
       else if (name) tests.push((self) => self.classes.includes(name));
-      else if (attr) tests.push((self) => value === undefined ? attribute(self, attr) !== undefined : attribute(self, attr) === value);
+      else if (attr) {
+        if (/^data-/i.test(attr) && !validDataName(attr)) throw bad();
+        tests.push((self) => value === undefined ? attribute(self, attr) !== undefined : attribute(self, attr) === value);
+      }
       else if (not) { const inner = compound(not.trim()); tests.push((self, element, root) => !inner(self, element, root)); }
       else if (scope) tests.push((self, element, root) => element === root);
       else if (tag) tests.push((self) => self.tag === tag);
+      else if (popped) tests.push((self) => Boolean(self.popped));
+      else if (checked) tests.push((self, element) => {
+        if (checkable(self)) { if (self.attributes.has("form")) throw bad(); return Boolean(self.checked); }
+        if (self.tag !== "option") return false;
+        const parent = self.parent && of(self.parent);
+        const select = parent?.tag === "optgroup" ? parent.parent && of(parent.parent) : parent;
+        if (select?.tag !== "select") throw bad();
+        return select.chosen === element;
+      });
       rest = rest.slice(all.length);
     }
     return (self, element, root) => tests.every((test) => test(self, element, root));
@@ -61,10 +94,25 @@ function selector(text, of, refuse) {
 // removalBlurs says whether a focused element that is removed hears "blur". Engines
 // differ, so a source that listens for it has to be proved with both; left out, it
 // refuses.
-export function create(refuse = (why) => new Refusal(why), own = [], {removalBlurs} = {}) {
+// closes is given what a closed dialog has still to do: tell its listeners. A browser
+// does that in a later task, when the dialog may be open again, so the proof says when.
+// Left out, a dialog that anything listens to refuses to close.
+export function create(refuse = (why) => new Refusal(why), own = [], {removalBlurs, closes} = {}) {
   const host = {mutations: 0};
+  const dataName = (name) => {
+    if (!validDataName(name)) throw refuse(`data attribute ${String(name)} is not in ${VERSION}`);
+    return dataKey(name);
+  };
+  const datasetKey = (key) => {
+    // The inverse must lead to a supported attribute and round-trip exactly.
+    // Thus a hyphen followed by a lowercase letter cannot be a dataset key.
+    if (typeof key !== "string" || !validDataName(dataAttribute(key)) || dataKey(dataAttribute(key)) !== key) throw refuse(`dataset name ${String(key)} is not in ${VERSION}`);
+    return key;
+  };
   let focused = null; // the element with the focus, always a connected one
+  let popped = null; // the popover that is open: no more than one here
   const roots = [];
+  const activations = new Set();
   const change = () => { host.mutations += 1; };
   const parts = new WeakMap(); // node -> its state; only elements have a tag
   const compiled = new Map();
@@ -109,22 +157,39 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
         return on;
       },
     });
-    const data = {};
+    const data = Object.create(null);
     self.dataset = new Proxy(data, {
-      get: (_, name) => data[name],
-      set(_, name, value) { change(); data[name] = String(value); return true; },
-      deleteProperty(_, name) { change(); return delete data[name]; },
+      get: (_, name) => data[datasetKey(name)],
+      set(_, name, value) { const key = datasetKey(name); change(); data[key] = String(value); return true; },
+      deleteProperty(_, name) { const key = datasetKey(name); change(); return delete data[key]; },
+      has: (_, name) => Object.hasOwn(data, datasetKey(name)),
+      getOwnPropertyDescriptor: (_, name) => Object.getOwnPropertyDescriptor(data, datasetKey(name)),
+      defineProperty(_, name) { throw refuse(`defining dataset property ${String(name)} is not in ${VERSION}`); },
+      getPrototypeOf() { throw refuse(`reading the dataset prototype is not in ${VERSION}`); },
+      setPrototypeOf() { throw refuse(`changing the dataset prototype is not in ${VERSION}`); },
+      preventExtensions() { throw refuse(`preventing dataset extensions is not in ${VERSION}`); },
     });
     const style = {minHeight: ""};
-    self.style = closed("style", new Proxy(style, {set(_, name, value) { change(); style[name] = String(value); return true; }}));
+    self.style = closed("style", new Proxy(style, {set(_, name, value) { change(); self.styled = true; style[name] = String(value); return true; }}));
     return node;
   };
   const words = (value) => { const node = make("", Text); of(node).data = String(value); return node; };
   const watching = new Map(); // node -> observers of its child list
   const note = (node, addedNodes, removedNodes) => {
-    if (addedNodes.length || removedNodes.length) for (const observer of watching.get(node) ?? []) observer.records.push({addedNodes, removedNodes});
+    if (!addedNodes.length && !removedNodes.length) return;
+    const select = of(node).tag === "optgroup" ? of(node).parent : node;
+    if (select && of(select).tag === "select") {
+      // An option written as selected is chosen when it comes in, the last of them. A
+      // select that has lost its choice, or has none, takes its first option.
+      const now = offered(select);
+      for (const option of now) if (of(option).preselected) { of(option).preselected = false; of(select).chosen = option; }
+      if (!now.includes(of(select).chosen)) of(select).chosen = now[0] ?? null;
+    }
+    for (const observer of watching.get(node) ?? []) observer.records.push({addedNodes, removedNodes});
   };
   const detach = (child, quietly = false) => {
+    if (activations.size && [child, ...below(child)].some((node) => checkable(of(node)))) throw refuse(`moving a checkable during activation is not in ${VERSION}`);
+    if (popped && path(popped).some((node) => of(node) === of(child))) throw refuse(`removing an open popover is not in ${VERSION}`);
     // Out of the document, even to be put back elsewhere, the focus is lost.
     if (focused && path(focused).some((node) => of(node) === of(child))) {
       const was = focused, hears = of(was).listeners.some(({kind}) => kind === "blur");
@@ -152,15 +217,52 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       const list = of(element).children;
       list.splice(before ? list.indexOf(before) : list.length, 0, node);
     }
+    // A checked radio brought into a tree wins over an existing checked
+    // radio in the same form/name group. Only the newly attached subtree
+    // supplies winners; ordinary moves do not themselves fire input/change.
+    for (const node of given) {
+      const checked = [node, ...below(node)].filter((one) => inputType(of(one)) === "radio" && of(one).checked);
+      for (const radio of checked) setChecked(radio, true);
+    }
     note(element, given, gone);
   };
   const isElement = (node) => of(node).kind === Element;
   const elements = (node) => of(node).children.filter(isElement);
+  // offered lists the options of a select, those of its groups in their place.
+  const offered = (select) => elements(select).flatMap((node) => {
+    const all = of(node).tag === "optgroup" ? elements(node) : [node];
+    if (all.some((one) => of(one).tag !== "option")) throw refuse(`a select with more than options and groups of them is not in ${VERSION}`);
+    return all;
+  });
   const matcher = (text) => {
     if (!compiled.has(text)) compiled.set(text, selector(text, of, refuse));
     return compiled.get(text);
   };
   const below = function* (node) { for (const child of elements(node)) { yield child; yield* below(child); } };
+  // Only ancestor-owned controls are covered. Explicit form= associations and
+  // disabled fieldset rules need a separate browser contract.
+  const owner = (node) => {
+    if (of(node).attributes.has("form")) throw refuse(`a control of a form elsewhere is not in ${VERSION}`);
+    return path(node).findLast((one) => of(one).tag === "form") ?? null;
+  };
+  const enabled = (node) => {
+    if (path(node).some((one) => of(one).tag === "fieldset" && of(one).attributes.has("disabled"))) throw refuse(`a control under a disabled fieldset is not in ${VERSION}`);
+    return !of(node).disabled;
+  };
+  const radioGroup = (node) => {
+    const self = of(node), name = self.attributes.get("name"), form = owner(node);
+    if (inputType(self) !== "radio" || !name) return [node];
+    const root = path(node)[0], trees = of(root).root ? roots : [root];
+    return trees.flatMap((one) => [one, ...below(one)]).filter((one) => inputType(of(one)) === "radio" && of(one).attributes.get("name") === name && owner(one) === form);
+  };
+  const setChecked = (node, checked) => {
+    const self = of(node);
+    if (!checkable(self)) throw refuse(`checked state of another input type is not in ${VERSION}`);
+    if (checked && inputType(self) === "radio") {
+      for (const other of radioGroup(node)) if (other !== node) of(other).checked = false;
+    }
+    self.checked = checked;
+  };
   const text = (node) => of(node).kind === Text ? of(node).data : of(node).kind === Comment ? "" : of(node).children.map(text).join("");
   const beside = (node, by, filter = () => true) => {
     const {parent} = of(node);
@@ -168,6 +270,86 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     const list = of(parent).children.filter(filter);
     return list[list.indexOf(node) + by] ?? null;
   };
+
+  // decodeEntities handles the named and numeric character references that
+  // appear in the application's own emitted markup. It is not a full HTML
+  // tokenizer; an unsupported construct refuses.
+  const decodeEntities = (value) => String(value).replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/g, (all, name) => {
+    if (name === "amp") return "&";
+    if (name === "lt") return "<";
+    if (name === "gt") return ">";
+    if (name === "quot") return '"';
+    if (name === "apos") return "'";
+    if (name === "nbsp") return "\u00a0";
+    if (name[0] === "#") {
+      const code = name[1] === "x" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+      if (Number.isFinite(code)) return String.fromCodePoint(code);
+    }
+    return all;
+  });
+  const parseHTML = (root, html) => {
+    if (typeof html !== "string") throw refuse(`innerHTML with markup is not in ${VERSION}`);
+    attach(root, [], null, true);
+    if (html === "") return;
+    const stack = [root];
+    let at = 0;
+    const top = () => stack[stack.length - 1];
+    const addNode = (node) => { attach(top(), [node]); if (isElement(node)) stack.push(node); };
+    while (at < html.length) {
+      const lt = html.indexOf("<", at);
+      if (lt < 0) {
+        const wordsNode = make("", Text); of(wordsNode).data = decodeEntities(html.slice(at)); attach(top(), [wordsNode]); break;
+      }
+      if (lt > at) { const wordsNode = make("", Text); of(wordsNode).data = decodeEntities(html.slice(at, lt)); attach(top(), [wordsNode]); }
+      if (html.startsWith("<!--", lt)) throw refuse(`comments in innerHTML are not in ${VERSION}`);
+      const rest = html.slice(lt);
+      if (rest.startsWith("</")) {
+        const m = /^<\/\s*([a-zA-Z][\w-]*)\s*>/.exec(rest);
+        if (!m) throw refuse(`malformed closing tag in innerHTML is not in ${VERSION}`);
+        const name = m[1].toLowerCase();
+        if (stack.length === 1) throw refuse(`closing tag ${name} has no open element in ${VERSION}`);
+        const expected = of(top()).tag;
+        if (expected !== name) throw refuse(`closing tag ${name} does not match ${expected} in ${VERSION}`);
+        stack.pop(); at = lt + m[0].length; continue;
+      }
+      if (rest.startsWith("<!")) throw refuse(`declarations in innerHTML are not in ${VERSION}`);
+      const open = /^<([a-zA-Z][\w-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>/.exec(rest);
+      if (!open) throw refuse(`malformed markup in innerHTML is not in ${VERSION}`);
+      const tag = open[1].toLowerCase();
+      if (["script", "style", "template", "svg", "iframe", "object", "embed"].includes(tag)) throw refuse(`<${tag}> in innerHTML is not in ${VERSION}`);
+      const node = make(tag), self = of(node);
+      const attrs = open[2] || "", re = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+      let am;
+      while ((am = re.exec(attrs))) {
+        const name = am[1], value = decodeEntities(am[2] ?? am[3] ?? am[4] ?? "");
+        if (/^on/i.test(name) || name === "style") throw refuse(`${name} attribute in innerHTML is not in ${VERSION}`);
+        if (name === "class") self.classes = [...new Set(value.split(/\s+/).filter(Boolean))];
+        else if (name === "id") self.id = value;
+        else if (name === "hidden") self.hidden = true;
+        else if (/^data-/i.test(name)) self.dataset[dataName(name)] = value;
+        else if (name === "disabled" && ["option", "optgroup"].includes(tag)) throw refuse(`${name} of an option is not in ${VERSION}`);
+        else if (name === "disabled" && CAN_BE_DISABLED.includes(tag)) { self.disabled = true; self.attributes.set(name, ""); }
+        else if (name === "selected" && tag === "option") { self.preselected = true; self.attributes.set(name, ""); }
+        else if (name === "type" || name === "value" && tag === "input") {
+          self.attributes.set(name, value);
+          if (name === "type") self.type = value;
+        }
+        else if (["title", "alt", "dateTime", "href", "target", "rel", "value"].includes(name) && !(tag === "option" && name === "value")) self[name] = value;
+        else self.attributes.set(name, value);
+      }
+      if (checkable(self)) {
+        if (self.attributes.has("form")) throw refuse(`a checkable control of a form elsewhere is not in ${VERSION}`);
+        self.checked = self.attributes.has("checked");
+      }
+      if (tag === "textarea" && /^\r?\n/.test(html.slice(lt + open[0].length))) throw refuse(`a text area that starts with a new line is not in ${VERSION}`);
+      attach(top(), [node]);
+      const voidTags = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+      if (!open[3] && !voidTags.includes(tag)) stack.push(node);
+      at = lt + open[0].length;
+    }
+    if (stack.length !== 1) throw refuse(`unclosed <${of(top()).tag}> in innerHTML is not in ${VERSION}`);
+  };
+
   const path = (node) => { const up = []; for (let at = node; at; at = of(at).parent) up.unshift(at); return up; };
   const read = (get) => ({get() { return get(this); }});
   const define = (Kind, members) => { for (const [name, member] of Object.entries(members)) Object.defineProperty(Kind.prototype, name, member); };
@@ -225,39 +407,187 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     className: {get() { return of(this).classes.join(" "); }, set(value) { change(); of(this).classes = [...new Set(String(value).split(/\s+/).filter(Boolean))]; }},
     classList: read((node) => of(node).classList), dataset: read((node) => of(node).dataset), style: read((node) => of(node).style),
     hidden: {get() { return of(this).hidden; }, set(value) { change(); of(this).hidden = Boolean(value); }},
-    // Clearing is all that is covered: parsing markup is not.
-    innerHTML: {get() { throw refuse(`reading innerHTML is not in ${VERSION}`); }, set(value) { if (value !== "") throw refuse(`innerHTML with markup is not in ${VERSION}`); this.replaceChildren(); }},
+    // A restricted subset of HTML fragments is parsed: elements, attributes
+    // (not event handlers or style), text and the common entities.
+    innerHTML: {get() { throw refuse(`reading innerHTML is not in ${VERSION}`); }, set(value) { change(); parseHTML(this, value); }},
+    open: {
+      get() { if (of(this).tag !== "dialog") throw refuse(`open is a dialog's in ${VERSION}`); return Boolean(of(this).open); },
+      set(value) { if (of(this).tag !== "dialog") throw refuse(`open is a dialog's in ${VERSION}`); change(); of(this).open = Boolean(value); },
+    },
+    // Written only: new elements take this one's place, and it is in no place from then on.
+    outerHTML: {get() { throw refuse(`reading outerHTML is not in ${VERSION}`); }, set(value) {
+      const {parent} = of(this), made = make("template");
+      if (!parent || !isElement(parent)) throw refuse(`outerHTML of an element that is in no other is not in ${VERSION}`);
+      change();
+      parseHTML(made, value);
+      const nodes = [...of(made).children];
+      for (const node of nodes) detach(node, true);
+      this.replaceWith(...nodes);
+    }},
     onclick: {get() { return of(this).onclick ?? null; }, set(value) { of(this).onclick = value; }},
+    oninput: {get() { return of(this).oninput ?? null; }, set(value) { of(this).oninput = value; }},
+    onchange: {get() { return of(this).onchange ?? null; }, set(value) { of(this).onchange = value; }},
+    onsubmit: {
+      get() { if (of(this).tag !== "form") throw refuse(`onsubmit is a form's in ${VERSION}`); return of(this).onsubmit ?? null; },
+      set(value) { if (of(this).tag !== "form") throw refuse(`onsubmit is a form's in ${VERSION}`); of(this).onsubmit = value; },
+    },
+    readOnly: {
+      get() { if (!["input", "textarea"].includes(of(this).tag)) throw refuse(`readOnly is a text field's in ${VERSION}`); return of(this).attributes.has("readonly"); },
+      set(value) {
+        if (!["input", "textarea"].includes(of(this).tag)) throw refuse(`readOnly is a text field's in ${VERSION}`);
+        change();
+        if (value) of(this).attributes.set("readonly", ""); else of(this).attributes.delete("readonly");
+      },
+    },
+    onclose: {
+      get() { if (of(this).tag !== "dialog") throw refuse(`onclose is a dialog's in ${VERSION}`); return of(this).onclose ?? null; },
+      set(value) { if (of(this).tag !== "dialog") throw refuse(`onclose is a dialog's in ${VERSION}`); of(this).onclose = value; },
+    },
     children: read(elements), childElementCount: read((node) => elements(node).length),
     firstElementChild: read((node) => elements(node)[0] ?? null), lastElementChild: read((node) => elements(node).at(-1) ?? null),
-    nextElementSibling: read((node) => beside(node, 1, isElement)),
+    nextElementSibling: read((node) => beside(node, 1, isElement)), previousElementSibling: read((node) => beside(node, -1, isElement)),
   });
-  for (const name of ["id", "type", "title", "alt", "dateTime", "href", "target", "rel"]) define(Element, {[name]: {get() { return of(this)[name] ?? ""; }, set(value) { change(); of(this)[name] = String(value); }}});
+  for (const name of ["id", "title", "alt", "dateTime", "href", "target", "rel"]) define(Element, {[name]: {get() { return of(this)[name] ?? ""; }, set(value) { change(); of(this)[name] = String(value); }}});
+  const setGrouping = (node, name, value) => {
+    const self = of(node);
+    if (activations.size && checkable(self)) throw refuse(`changing checkable grouping during activation is not in ${VERSION}`);
+    if (name === "type" && self.tag === "input") {
+      const next = normalizedInputType(value);
+      if (self.parent && (checkable(self) || CHECKABLE.includes(next))) throw refuse(`changing the type of a checkable attached input is not in ${VERSION}`);
+      if ((checkable(self) || CHECKABLE.includes(next)) && self.value !== undefined) throw refuse(`changing an input value mode is not in ${VERSION}`);
+      if (CHECKABLE.includes(next) && self.attributes.has("form")) throw refuse(`a checkable control of a form elsewhere is not in ${VERSION}`);
+      self.type = value ?? undefined;
+      if (checkable(self) && !self.dirtyChecked) self.checked = self.attributes.has("checked");
+    } else if (name === "type") self.type = value ?? undefined;
+    if (name === "name" && checkable(self) && self.parent) throw refuse(`changing an attached checkable's name is not in ${VERSION}`);
+    if (value === null) self.attributes.delete(name); else self.attributes.set(name, value);
+  };
+  define(Element, {
+    type: {get() { const self = of(this); return self.tag === "input" ? inputType(self) : self.type ?? ""; }, set(value) { change(); setGrouping(this, "type", String(value)); }},
+    name: {get() { if (![...FIELDS, "button"].includes(of(this).tag)) throw refuse(`name of another element is not in ${VERSION}`); return of(this).attributes.get("name") ?? ""; }, set(value) { if (![...FIELDS, "button"].includes(of(this).tag)) throw refuse(`name of another element is not in ${VERSION}`); change(); setGrouping(this, "name", String(value)); }},
+    checked: {
+      get() { if (!checkable(of(this))) throw refuse(`checked state of another element is not in ${VERSION}`); owner(this); return Boolean(of(this).checked); },
+      set(value) { if (activations.size) throw refuse(`writing checked state during activation is not in ${VERSION}`); change(); owner(this); setChecked(this, Boolean(value)); of(this).dirtyChecked = true; },
+    },
+    noValidate: {
+      get() { if (of(this).tag !== "form") throw refuse(`noValidate is a form's in ${VERSION}`); return of(this).attributes.has("novalidate"); },
+      set(value) { if (of(this).tag !== "form") throw refuse(`noValidate is a form's in ${VERSION}`); change(); if (value) of(this).attributes.set("novalidate", ""); else of(this).attributes.delete("novalidate"); },
+    },
+  });
   // A disabled button gets no click. Other elements have no such flag here.
   define(Element, {disabled: {
-    get() { if (of(this).tag !== "button") throw refuse(`disabled is a button's in ${VERSION}`); return of(this).disabled ?? false; },
+    get() { if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`); return of(this).disabled ?? false; },
     set(value) {
-      if (of(this).tag !== "button") throw refuse(`disabled is a button's in ${VERSION}`);
+      if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`);
       if (value && focused && of(focused) === of(this)) throw refuse(`disabling the element with the focus is not in ${VERSION}`);
       change();
       of(this).disabled = Boolean(value);
+      if (value) of(this).attributes.set("disabled", ""); else of(this).attributes.delete("disabled");
     },
   }});
+  // optionValue reads a select's option the way a browser does: its value
+  // attribute when present, otherwise its text, which has no outer or double spaces.
+  const optionText = (option) => text(option).replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "");
+  const optionValue = (option) => of(option).attributes.get("value") ?? optionText(option);
+  // options is what a select offers now, always the same object. It is no array, and
+  // has only what is given here.
+  const options = (select) => of(select).options ??= new Proxy({}, {
+    get(_, name) {
+      const now = offered(select);
+      if (name === Symbol.iterator) return () => now[Symbol.iterator]();
+      if (name === "length" || (typeof name === "string" && /^\d+$/.test(name))) return now[name];
+      throw refuse(`options.${String(name)} is not in ${VERSION}`);
+    },
+    set(_, name) { throw refuse(`options.${String(name)} cannot be set in ${VERSION}`); },
+  });
   define(Element, {
     tabIndex: {get() { return of(this).tabIndex ?? (CONTROLS.includes(of(this).tag) ? 0 : -1); }, set(value) { change(); of(this).tabIndex = Number(value); }},
     value: {
-      get() { if (!FIELDS.includes(of(this).tag)) throw refuse(`value is a field's in ${VERSION}`); return of(this).value ?? ""; },
-      set(value) { if (!FIELDS.includes(of(this).tag) || /\r/.test(value)) throw refuse(`that value is not in ${VERSION}`); change(); of(this).value = String(value); },
+      get() {
+        if (of(this).tag === "option") return optionValue(this);
+        if (!FIELDS.includes(of(this).tag)) throw refuse(`value is a field's in ${VERSION}`);
+        if (of(this).tag === "select") return of(this).chosen ? optionValue(of(this).chosen) : "";
+        // Until it is given a value, a text area has its own text.
+        if (checkable(of(this))) return of(this).attributes.get("value") ?? "on";
+        if (inputType(of(this)) === "file") return "";
+        return of(this).value ?? (of(this).tag === "textarea" ? text(this) : of(this).attributes.get("value") ?? "");
+      },
+      set(value) {
+        if (!FIELDS.includes(of(this).tag) || /\r/.test(value)) throw refuse(`that value is not in ${VERSION}`);
+        change();
+        if (of(this).tag === "select") {
+          of(this).chosen = offered(this).find((option) => optionValue(option) === String(value)) ?? null;
+          return;
+        }
+        if (inputType(of(this)) === "file" && String(value) !== "") throw refuse(`setting a file input to a nonempty value is not in ${VERSION}`);
+        if (checkable(of(this))) of(this).attributes.set("value", String(value));
+        else of(this).value = String(value);
+      },
     },
   });
+  define(Element, {
+    options: {get() { if (of(this).tag !== "select") throw refuse(`options is a select's in ${VERSION}`); return options(this); }},
+    text: {get() { if (of(this).tag !== "option") throw refuse(`text is an option's in ${VERSION}`); return optionText(this); }},
+  });
   // Written, never read back: a browser may give these in another form.
-  for (const name of ["src", "decoding", "width", "height", "autocomplete", "required", "htmlFor", "onerror"]) define(Element, {[name]: {get() { throw refuse(`reading ${name} is not in ${VERSION}`); }, set() { change(); }}});
-  const plain = (name) => { if (/^(data-|class$|id$|hidden$)/.test(name)) throw refuse(`attribute ${name} is set through its property in ${VERSION}`); return name; };
+  for (const name of ["src", "decoding", "width", "height", "autocomplete", "htmlFor", "onerror"]) define(Element, {[name]: {get() { throw refuse(`reading ${name} is not in ${VERSION}`); }, set() { change(); }}});
+  define(Element, {required: {
+    get() { if (!FIELDS.includes(of(this).tag)) throw refuse(`required is a field's in ${VERSION}`); return of(this).attributes.has("required"); },
+    set(value) { if (!FIELDS.includes(of(this).tag)) throw refuse(`required is a field's in ${VERSION}`); change(); if (value) of(this).attributes.set("required", ""); else of(this).attributes.delete("required"); },
+  }});
+  const plain = (name) => { if (/^(data-|class$|id$|hidden$|disabled$)/.test(name)) throw refuse(`attribute ${name} is set through its property in ${VERSION}`); return name; };
+  const writeAttribute = (node, name, value) => {
+    const self = of(node);
+    if (name === "type" || name === "name") { setGrouping(node, name, value); return; }
+    if (name === "form" && (checkable(self) || FIELDS.includes(self.tag) || self.tag === "button")) throw refuse(`a control of a form elsewhere is not in ${VERSION}`);
+    if (value === null) self.attributes.delete(name); else self.attributes.set(name, value);
+    if (name === "checked" && checkable(self)) {
+      if (activations.size) throw refuse(`writing checked attribute during activation is not in ${VERSION}`);
+      if (!self.dirtyChecked) setChecked(node, value !== null);
+    }
+  };
   Object.assign(Element.prototype, {
     prepend(...nodes) { change(); if (nodes.includes(of(this).children[0])) throw refuse("prepend covers nodes that are not first already"); attach(this, nodes, of(this).children[0] ?? null); },
+    // A deep copy is in no place, hears nothing, and shares nothing with what it was
+    // made from. Fields, dialogs and written styles have a state of their own: not here.
+    cloneNode(deep) {
+      if (deep !== true) throw refuse(`a copy without what is inside is not in ${VERSION}`);
+      const copy = (node) => {
+        const from = of(node);
+        if (from.kind === Text) return words(from.data);
+        if (from.kind !== Element || [...FIELDS, "option", "optgroup", "dialog", "form"].includes(from.tag) || from.popped || from.styled) throw refuse(`a copy of ${from.tag || "that node"} is not in ${VERSION}`);
+        const made = make(from.tag), self = of(made);
+        for (const name of ["id", "type", "title", "alt", "dateTime", "href", "target", "rel", "tabIndex", "disabled"]) if (from[name] !== undefined) self[name] = from[name];
+        self.hidden = from.hidden;
+        self.classes = [...from.classes];
+        self.attributes = new Map(from.attributes);
+        Object.assign(self.dataset, from.dataset);
+        attach(made, from.children.map(copy));
+        return made;
+      };
+      return copy(this);
+    },
+    insertAdjacentHTML(where, html) {
+      if (!["beforeend", "beforebegin", "afterend"].includes(where)) throw refuse(`insertAdjacentHTML ${where} is not in ${VERSION}`);
+      const {parent} = of(this);
+      if (where === "beforebegin" && !(parent && isElement(parent))) throw refuse(`insertAdjacentHTML before an element that is in no other is not in ${VERSION}`);
+      if (where === "afterend" && !(parent && isElement(parent))) throw refuse(`insertAdjacentHTML ${where} of an element that is in no other is not in ${VERSION}`);
+      change();
+      const made = make("template");
+      parseHTML(made, html);
+      if (where === "beforeend") attach(this, [...of(made).children]);
+      else if (where === "beforebegin") attach(parent, [...of(made).children], this);
+      else attach(parent, [...of(made).children], beside(this, 1));
+    },
     replaceChildren(...nodes) { change(); attach(this, nodes, null, true); },
-    setAttribute(name, value) { change(); of(this).attributes.set(plain(name), String(value)); },
-    removeAttribute(name) { change(); of(this).attributes.delete(plain(name)); },
+    setAttribute(name, value) {
+      if (/^data-/i.test(name)) { of(this).dataset[dataName(name)] = value; return; }
+      change(); writeAttribute(this, plain(name), String(value));
+    },
+    removeAttribute(name) {
+      if (/^data-/i.test(name)) { delete of(this).dataset[dataName(name)]; return; }
+      change(); writeAttribute(this, plain(name), null);
+    },
     hasAttribute(name) { return this.getAttribute(name) !== null; },
     // A disabled, hidden or detached element, and one that is no control and has
     // no tabIndex, does not take the focus, and nothing happens.
@@ -271,13 +601,29 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     },
     select() { if (!FIELDS.includes(of(this).tag)) throw refuse(`select is a field's in ${VERSION}`); },
     getAttribute(name) {
-      if (name.startsWith("data-")) return of(this).dataset[name.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] ?? null;
+      if (/^data-/i.test(name)) return of(this).dataset[dataName(name)] ?? null;
       return of(this).attributes.get(plain(name)) ?? null;
     },
     matches(wanted) { return matcher(wanted)(this, this); },
     closest(wanted) { const fits = matcher(wanted); for (const node of path(this).reverse()) if (isElement(node) && fits(node, this)) return node; return null; },
     click() { host.dispatch(this, "click"); },
-    addEventListener(kind, listener) { of(this).listeners.push({kind, listener}); },
+    showModal() {
+      if (of(this).tag !== "dialog") throw refuse(`showModal is a dialog's in ${VERSION}`);
+      if (!this.isConnected) throw refuse(`showModal on a detached dialog is not in ${VERSION}`);
+      change();
+      of(this).open = true;
+    },
+    close() {
+      if (of(this).tag !== "dialog") throw refuse(`close is a dialog's in ${VERSION}`);
+      if (!of(this).open) { of(this).open = false; return; }
+      const {onclose, listeners} = of(this), heard = listeners.some(({kind}) => kind === "close");
+      if (onclose && heard) throw refuse(`which of onclose and a close listener is first is not in ${VERSION}`);
+      if (!closes && (onclose || heard)) throw refuse(`when a dialog tells that it closed is not in ${VERSION}`);
+      change();
+      of(this).open = false;
+      closes?.(() => host.dispatch(this, "close", {currentTarget: this}));
+    },
+    addEventListener(kind, listener, options) { of(this).listeners.push({kind, listener, options}); },
   });
 
   // For the proof, not for the source: look at the state, and press things.
@@ -295,13 +641,169 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     // What host.root() gave, in that order, is what the document holds.
     getElementById: (id) => { for (const root of roots) for (const node of below(root)) if (id && of(node).id === String(id)) return node; return null; },
     querySelector: (wanted) => { for (const root of roots) { const found = root.querySelector(wanted); if (found) return found; } return null; },
+    querySelectorAll: (wanted) => roots.flatMap((root) => root.querySelectorAll(wanted)),
   });
   host.root = () => { const root = make("div"); of(root).root = true; roots.push(root); return root; };
   host.children = elements;
-  host.dispatch = (element, kind, more = {}) => (kind === "click" && of(element).disabled ? [] : [
-    ...(kind === "click" && of(element).onclick ? [of(element).onclick] : []),
+  // A button that names a popover shows or hides it after its click was heard, unless a
+  // listener prevented that. Escape and a click elsewhere, which also close one, are
+  // not here, and neither are its toggle events or a second popover.
+  const pop = (button) => {
+    const name = of(button).tag === "button" && of(button).attributes.get("popovertarget"), target = name && host.document.getElementById(name);
+    if (!target || !of(target).attributes.has("popover") || !button.isConnected) return;
+    if (!["", "auto"].includes(of(target).attributes.get("popover"))) throw refuse(`a popover that is not auto is not in ${VERSION}`);
+    const self = of(target), action = of(button).attributes.get("popovertargetaction"), open = action === "show" || (action !== "hide" && !self.popped);
+    if (open === Boolean(self.popped)) return;
+    if (self.listeners.some(({kind}) => /toggle$/.test(kind))) throw refuse(`toggle events of a popover are not in ${VERSION}`);
+    if (open && popped) throw refuse(`a second open popover is not in ${VERSION}`);
+    change();
+    self.popped = open;
+    popped = open ? target : null;
+  };
+  // A submit button of a form that is in the document tells the form, after its click was
+  // heard. What a browser would do next, or do instead if a field is not valid, is not here.
+  const submit = (button) => {
+    if (of(button).tag !== "button" || !["", "submit"].includes(of(button).type ?? "") || !button.isConnected) return;
+    if (of(button).attributes.has("form")) throw refuse(`a button of a form elsewhere is not in ${VERSION}`);
+    const form = path(button).findLast((node) => of(node).tag === "form");
+    if (!form) return;
+    if (of(button).attributes.has("formnovalidate")) throw refuse(`submitter formnovalidate is not in ${VERSION}`);
+    if (of(button).attributes.has("popovertarget")) throw refuse(`a submit button with a popover is not in ${VERSION}`);
+    for (const field of below(form)) {
+      const {attributes} = of(field);
+      if (FIELDS.includes(of(field).tag)) { owner(field); enabled(field); }
+      if (of(form).attributes.has("novalidate")) continue;
+      const type = inputType(of(field));
+      if (["url", "email"].includes(type) && field.value !== "") throw refuse(`checking the URL or email of a form is not in ${VERSION}`);
+      if (["date", "month", "week", "time", "datetime-local", "range", "color"].includes(type) || attributes.has("multiple")) throw refuse(`checking this form field type is not in ${VERSION}`);
+      if (type === "number") {
+        // Only the already-covered integral default-step number fields. A
+        // decimal step/base, bad text or unsupported constraint must refuse.
+        const integer = (value) => /^-?\d+$/.test(value) && Number.isSafeInteger(Number(value));
+        if (field.value !== "" && !integer(field.value) || attributes.has("min") && !integer(attributes.get("min")) || attributes.has("value") && attributes.get("value") !== "" && !integer(attributes.get("value"))) throw refuse(`checking this number field is not in ${VERSION}`);
+      }
+      if (["required", "pattern", "minlength", "maxlength", "max", "step"].some((name) => attributes.has(name)) || (attributes.has("min") && !(Number(field.value) >= Number(attributes.get("min"))))) throw refuse(`checking the fields of a form is not in ${VERSION}`);
+    }
+    let prevented = false;
+    hear(form, "submit", {currentTarget: form, preventDefault() { prevented = true; }});
+    if (!prevented) throw refuse(`a form that is really sent is not in ${VERSION}`);
+  };
+  // A direct edit or activation's ordinary bubbling events. The event's target
+  // is the original control; the current target is each listener's own node.
+  // Capturing/options, arbitrary event injection and shadow DOM are not covered.
+  const bubble = (element, kind) => {
+    let prevented = false, stopped = false, currentTarget = null;
+    const heard = [], route = path(element).reverse();
+    const members = Object.assign(Object.create(null), {
+      type: kind, target: element, bubbles: true, cancelable: kind === "click",
+      preventDefault() { if (kind === "click") prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+    Object.defineProperties(members, {
+      currentTarget: {get: () => currentTarget},
+      defaultPrevented: {get: () => prevented},
+    });
+    const event = new Proxy(members, {
+      get(object, name) {
+        if (!Object.hasOwn(object, name)) throw refuse(`event ${String(name)} is not in ${VERSION}`);
+        return object[name];
+      },
+      set(_, name) { throw refuse(`writing event ${String(name)} is not in ${VERSION}`); },
+      defineProperty(_, name) { throw refuse(`defining event ${String(name)} is not in ${VERSION}`); },
+      deleteProperty(_, name) { throw refuse(`deleting event ${String(name)} is not in ${VERSION}`); },
+      has(object, name) {
+        if (!Object.hasOwn(object, name)) throw refuse(`event ${String(name)} is not in ${VERSION}`);
+        return true;
+      },
+    });
+    for (const current of route) {
+      currentTarget = current;
+      const self = of(current);
+      const registered = self.listeners.filter((entry) => entry.kind === kind);
+      if (registered.some((entry) => entry.options !== undefined) || (self[`on${kind}`] && registered.length)) throw refuse(`listener options or ordering on a bubbling event is not in ${VERSION}`);
+      const listeners = [...(self[`on${kind}`] ? [self[`on${kind}`]] : []), ...registered.map((entry) => entry.listener)];
+      for (const listener of listeners) {
+        const result = listener.call(current, event);
+        heard.push(result);
+        if (listener === self[`on${kind}`] && result === false) event.preventDefault();
+      }
+      if (stopped) break;
+    }
+    currentTarget = null;
+    return {prevented, heard};
+  };
+  const activate = (element) => {
+    if (!enabled(element)) return [];
+    if (activations.size) throw refuse(`nested checkable activation is not in ${VERSION}`);
+    const self = of(element), radio = inputType(self) === "radio";
+    const group = radio ? radioGroup(element) : [element];
+    const before = group.map((one) => Boolean(of(one).checked)), old = Boolean(self.checked);
+    const originalPath = path(element), originalOwner = owner(element), originalType = inputType(self);
+    activations.add(element);
+    try {
+      change(); setChecked(element, radio ? true : !old); self.dirtyChecked = true;
+      const {prevented, heard} = bubble(element, "click");
+      const now = radio ? radioGroup(element) : [element];
+      if (owner(element) !== originalOwner || inputType(self) !== originalType || path(element).length !== originalPath.length || path(element).some((one, i) => one !== originalPath[i]) || now.length !== group.length || now.some((one, i) => one !== group[i])) throw refuse(`changing a checkable's group or tree during activation is not in ${VERSION}`);
+      // Mutations of this same checked state by click listeners are outside
+      // this activation contract rather than silently assuming default input.
+      if (self.checked !== (radio ? true : !old) || group.some((one) => one !== element && of(one).checked)) throw refuse(`changing checked state during activation is not in ${VERSION}`);
+      if (prevented) { group.forEach((one, i) => { of(one).checked = before[i]; }); return heard; }
+      if (element.isConnected && old !== self.checked) {
+        bubble(element, "input"); bubble(element, "change");
+      }
+      return heard;
+    } finally { activations.delete(element); }
+  };
+  // Proof driver: a text/select edit, not a keyboard/layout/focus simulation.
+  // Browser conformance uses native fill/selectOption to attest delegated input.
+  host.edit = (element, value) => {
+    const self = of(element);
+    owner(element);
+    if (typeof value !== "string" || self.tag === "input" && /[\r\n]/.test(value) || inputType(self) === "url" && value !== value.trim() || self.attributes.has("multiple")) throw refuse(`that edited value is not in ${VERSION}`);
+    const hidden = (node) => path(node).some((one) => {
+      const self = of(one);
+      return self.hidden || self.tag === "dialog" && !self.open || self.attributes.has("popover") && !self.popped;
+    });
+    if (!element.isConnected || hidden(element) || !enabled(element) || self.attributes.has("readonly") || !(self.tag === "select" || self.tag === "textarea" || ["text", "url"].includes(inputType(self)))) throw refuse(`editing this control is not in ${VERSION}`);
+    if (self.tag === "select") {
+      const option = offered(element).find((one) => optionValue(one) === String(value));
+      if (!option || hidden(option)) throw refuse(`editing to an unavailable option is not in ${VERSION}`);
+    }
+    element.value = value;
+    bubble(element, "input");
+    if (self.tag === "select") bubble(element, "change");
+  };
+  host.dispatch = (element, kind, more = {}) => {
+    if (kind === "click" && !["input", "button", "select", "textarea", "a"].includes(of(element).tag) && path(element).some((one) => of(one).tag === "label")) throw refuse(`label activation is not in ${VERSION}`);
+    if (kind === "click" && checkable(of(element))) {
+      if (Object.keys(more).length) throw refuse(`checkable activation with extra event fields is not in ${VERSION}`);
+      return activate(element);
+    }
+    if (["input", "change"].includes(kind) && FIELDS.includes(of(element).tag)) {
+      if (Object.keys(more).length) throw refuse(`field event with extra fields is not in ${VERSION}`);
+      return bubble(element, kind).heard;
+    }
+    if (kind === "click" && CAN_BE_DISABLED.includes(of(element).tag) && !enabled(element)) return [];
+    let prevented = false;
+    const heard = hear(element, kind, {preventDefault() { prevented = true; }, ...more});
+    if (kind === "click" && !of(element).disabled && !prevented) { pop(element); submit(element); }
+    return heard;
+  };
+  const hear = (element, kind, more) => (kind === "click" && of(element).disabled ? [] : [
+    ...(["click", "close", "submit"].includes(kind) && of(element)[`on${kind}`] ? [of(element)[`on${kind}`]] : []),
     ...of(element).listeners.filter((entry) => entry.kind === kind).map((entry) => entry.listener),
-  ]).map((listener) => listener({type: kind, target: element, stopPropagation() {}, preventDefault() {}, ...more}));
+  ]).map((listener) => listener({type: kind, target: element, stopPropagation() {}, ...more}));
+  // new Option(label, value) is an option that nothing holds yet.
+  host.Option = class Option {
+    constructor(...given) {
+      if (given.length !== 2 || given.some((one) => typeof one !== "string")) throw refuse(`an Option of anything but a label and a value is not in ${VERSION}`);
+      const option = make("option");
+      if (given[0]) attach(option, [words(given[0])]);
+      of(option).attributes.set("value", given[1]);
+      return option;
+    }
+  };
   Object.assign(host, {Node, Element, Text});
   // Records wait until the proof delivers them; a browser does so by itself.
   const observers = new Set();
