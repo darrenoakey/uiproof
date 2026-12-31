@@ -4,7 +4,7 @@
 // states the same promises as cases, which UIProof's own browser lane checks.
 import {Refusal} from "./bind.mjs";
 
-export const VERSION = "uiproof.primitives/18";
+export const VERSION = "uiproof.primitives/19";
 const CAN_BE_DISABLED = ["button", "input", "textarea", "select"];
 const FOLLOWING = 4, PRECEDING = 2;
 // The data-* spellings in the shipped HTML are lower-case. Only a dash
@@ -46,6 +46,7 @@ function selector(text, of, refuse) {
       else if (name) tests.push((self) => self.classes.includes(name));
       else if (attr) {
         if (/^data-/i.test(attr) && !validDataName(attr)) throw bad();
+        if (/^(?:value|selected)$/i.test(attr) && attr !== attr.toLowerCase()) throw bad();
         tests.push((self) => value === undefined ? attribute(self, attr) !== undefined : attribute(self, attr) === value);
       }
       else if (not) { const inner = compound(not.trim()); tests.push((self, element, root) => !inner(self, element, root)); }
@@ -109,7 +110,11 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     if (typeof key !== "string" || !validDataName(dataAttribute(key)) || dataKey(dataAttribute(key)) !== key) throw refuse(`dataset name ${String(key)} is not in ${VERSION}`);
     return key;
   };
-  let focused = null; // the element with the focus, always a connected one
+  let focused = null; // last known focused connected element
+  // Disabling a focused native button can lead to a later blur at a
+  // browser-dependent time. Until an explicitly supported focus command,
+  // we keep its visible disabled state but do not assert a focus outcome.
+  let uncertainFocus = null;
   let popped = null; // the popover that is open: no more than one here
   const roots = [];
   const activations = new Set();
@@ -124,6 +129,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       throw refuse(`primitive ${what}.${name} is not in ${VERSION}`);
     },
     set(object, name, value, self) {
+      if (uncertainFocus && what === "element" && typeof name === "string" && /^on(?:blur|focusout|focus|focusin)$/.test(name) && parts.has(self) && observesUncertainFocus(self)) throw refuse(`observing uncertain focus through ${name} is not in ${VERSION}`);
       if (!writable(name) && !Reflect.has(object, name)) throw refuse(`primitive ${what}.${String(name)} cannot be set in ${VERSION}`);
       return Reflect.set(object, name, value, self);
     },
@@ -190,9 +196,12 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
   const detach = (child, quietly = false) => {
     if (activations.size && [child, ...below(child)].some((node) => checkable(of(node)))) throw refuse(`moving a checkable during activation is not in ${VERSION}`);
     if (popped && path(popped).some((node) => of(node) === of(child))) throw refuse(`removing an open popover is not in ${VERSION}`);
+    // A later browser blur after disable has no modelled timing.
+    if (uncertainFocus && path(uncertainFocus).some((node) => of(node) === of(child))) throw refuse(`removing an element whose focus is uncertain is not in ${VERSION}`);
     // Out of the document, even to be put back elsewhere, the focus is lost.
     if (focused && path(focused).some((node) => of(node) === of(child))) {
       const was = focused, hears = of(was).listeners.some(({kind}) => kind === "blur");
+      if (of(was).tag === "button" && of(was).disabled) throw refuse(`removing a focused disabled button is not in ${VERSION}`);
       if (hears && removalBlurs === undefined) throw refuse(`whether a removed element hears "blur" is not in ${VERSION}`);
       focused = null;
       if (hears && removalBlurs) host.dispatch(was, "blur");
@@ -322,6 +331,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       let am;
       while ((am = re.exec(attrs))) {
         const name = am[1], value = decodeEntities(am[2] ?? am[3] ?? am[4] ?? "");
+        if (tag === "option" && /^(?:value|selected)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
         if (/^on/i.test(name) || name === "style") throw refuse(`${name} attribute in innerHTML is not in ${VERSION}`);
         if (name === "class") self.classes = [...new Set(value.split(/\s+/).filter(Boolean))];
         else if (name === "id") self.id = value;
@@ -329,7 +339,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
         else if (/^data-/i.test(name)) self.dataset[dataName(name)] = value;
         else if (name === "disabled" && ["option", "optgroup"].includes(tag)) throw refuse(`${name} of an option is not in ${VERSION}`);
         else if (name === "disabled" && CAN_BE_DISABLED.includes(tag)) { self.disabled = true; self.attributes.set(name, ""); }
-        else if (name === "selected" && tag === "option") { self.preselected = true; self.attributes.set(name, ""); }
+        else if (name === "selected" && tag === "option") { self.preselected = true; self.attributes.set(name, value); }
         else if (name === "type" || name === "value" && tag === "input") {
           self.attributes.set(name, value);
           if (name === "type") self.type = value;
@@ -351,6 +361,10 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
   };
 
   const path = (node) => { const up = []; for (let at = node; at; at = of(at).parent) up.unshift(at); return up; };
+  // host.root() is a separate artificial tree, but a native attached root
+  // sits beneath document.body, which can observe its focusout. Include
+  // that body without pretending to model document-wide event propagation.
+  const observesUncertainFocus = (node) => uncertainFocus && (of(node) === of(host.document.body) || path(uncertainFocus).some((one) => of(one) === of(node)));
   const read = (get) => ({get() { return get(this); }});
   const define = (Kind, members) => { for (const [name, member] of Object.entries(members)) Object.defineProperty(Kind.prototype, name, member); };
   define(Node, {
@@ -406,7 +420,13 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
   define(Element, {
     className: {get() { return of(this).classes.join(" "); }, set(value) { change(); of(this).classes = [...new Set(String(value).split(/\s+/).filter(Boolean))]; }},
     classList: read((node) => of(node).classList), dataset: read((node) => of(node).dataset), style: read((node) => of(node).style),
-    hidden: {get() { return of(this).hidden; }, set(value) { change(); of(this).hidden = Boolean(value); }},
+    hidden: {
+      get() { return of(this).hidden; },
+      set(value) {
+        if (value && !of(this).hidden && uncertainFocus && path(uncertainFocus).some((one) => of(one) === of(this))) throw refuse(`hiding an element whose focus is uncertain is not in ${VERSION}`);
+        change(); of(this).hidden = Boolean(value);
+      },
+    },
     // A restricted subset of HTML fragments is parsed: elements, attributes
     // (not event handlers or style), text and the common entities.
     innerHTML: {get() { throw refuse(`reading innerHTML is not in ${VERSION}`); }, set(value) { change(); parseHTML(this, value); }},
@@ -474,12 +494,37 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       set(value) { if (of(this).tag !== "form") throw refuse(`noValidate is a form's in ${VERSION}`); change(); if (value) of(this).attributes.set("novalidate", ""); else of(this).attributes.delete("novalidate"); },
     },
   });
+  // Only visible native buttons with qualified surrounding state participate
+  // in the focused-disable contract. CSS/layout/paint are not observed;
+  // known inline style changes or unmodelled owner/visibility are refused.
+  const focusableNativeButton = (node) => {
+    const self = of(node);
+    return self.tag === "button" && !self.attributes.has("form") && (!owner(node) || self.type === "button") &&
+      !path(node).some((one) => {
+        const state = of(one);
+        return state.hidden || state.styled || state.tag === "dialog" && !state.open ||
+          state.attributes.has("popover") && !state.popped || state.tag === "fieldset" && state.attributes.has("disabled");
+      });
+  };
+  const focusObservers = (nodes) => {
+    const kinds = ["blur","focusout","focus","focusin"];
+    return [...nodes, host.document.body].some((one) => {
+      const state = of(one);
+      return state.listeners.some(({kind}) => kinds.includes(kind)) || kinds.some((kind) => Object.hasOwn(state.raw, "on" + kind));
+    });
+  };
   // A disabled button gets no click. Other elements have no such flag here.
   define(Element, {disabled: {
     get() { if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`); return of(this).disabled ?? false; },
     set(value) {
       if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`);
-      if (value && focused && of(focused) === of(this)) throw refuse(`disabling the element with the focus is not in ${VERSION}`);
+      if (value && focused && of(focused) === of(this)) {
+        // Both observed engines retain focus through the setter, but a
+        // later blur can occur at a browser-dependent time. No source
+        // observation of that uncertain focus or its events is qualified.
+        if (!focusableNativeButton(this) || focusObservers(path(this))) throw refuse(`disabling this focused control with these observations is not in ${VERSION}`);
+        uncertainFocus = this;
+      }
       change();
       of(this).disabled = Boolean(value);
       if (value) of(this).attributes.set("disabled", ""); else of(this).attributes.delete("disabled");
@@ -513,6 +558,13 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
         return of(this).value ?? (of(this).tag === "textarea" ? text(this) : of(this).attributes.get("value") ?? "");
       },
       set(value) {
+        if (of(this).tag === "option") {
+          // HTMLOptionElement.value reflects the content attribute. Its
+          // selectedness is independent: editing a selected option's value
+          // changes the value reported by the select, not which option wins.
+          if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) throw refuse(`that option value is not in ${VERSION}`);
+          change(); of(this).attributes.set("value", String(value)); return;
+        }
         if (!FIELDS.includes(of(this).tag) || /\r/.test(value)) throw refuse(`that value is not in ${VERSION}`);
         change();
         if (of(this).tag === "select") {
@@ -536,9 +588,15 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     set(value) { if (!FIELDS.includes(of(this).tag)) throw refuse(`required is a field's in ${VERSION}`); change(); if (value) of(this).attributes.set("required", ""); else of(this).attributes.delete("required"); },
   }});
   const plain = (name) => { if (/^(data-|class$|id$|hidden$|disabled$)/.test(name)) throw refuse(`attribute ${name} is set through its property in ${VERSION}`); return name; };
+  const checkedOptionAttribute = (node, name) => {
+    if (of(node).tag === "option" && /^(?:value|selected)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
+    return name;
+  };
   const writeAttribute = (node, name, value) => {
     const self = of(node);
+    checkedOptionAttribute(node, name);
     if (name === "type" || name === "name") { setGrouping(node, name, value); return; }
+    if (self.tag === "option" && name === "selected") throw refuse(`changing an option's selected attribute is not in ${VERSION}`);
     if (name === "form" && (checkable(self) || FIELDS.includes(self.tag) || self.tag === "button")) throw refuse(`a control of a form elsewhere is not in ${VERSION}`);
     if (value === null) self.attributes.delete(name); else self.attributes.set(name, value);
     if (name === "checked" && checkable(self)) {
@@ -593,7 +651,17 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     // no tabIndex, does not take the focus, and nothing happens.
     focus() {
       const self = of(this), able = CONTROLS.includes(self.tag) ? !self.disabled : self.tabIndex !== undefined;
-      if (!able || !this.isConnected || path(this).some((node) => of(node).hidden) || (focused && of(focused) === self)) return;
+      if (!able || !this.isConnected || path(this).some((node) => of(node).hidden)) return;
+      if (uncertainFocus) {
+        // A qualified explicit native button focus establishes the final
+        // focus in either observed engine, whether or not the prior blur
+        // already happened. We cannot promise that prior event timing.
+        if (!focusableNativeButton(uncertainFocus) || !focusableNativeButton(this) || focusObservers([...path(uncertainFocus), ...path(this)])) throw refuse(`focus movement from uncertain focus with these observations is not in ${VERSION}`);
+        focused = this;
+        uncertainFocus = null;
+        return;
+      }
+      if (focused && of(focused) === self) return;
       const was = focused;
       focused = this;
       if (was) host.dispatch(was, "blur");
@@ -602,7 +670,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     select() { if (!FIELDS.includes(of(this).tag)) throw refuse(`select is a field's in ${VERSION}`); },
     getAttribute(name) {
       if (/^data-/i.test(name)) return of(this).dataset[dataName(name)] ?? null;
-      return of(this).attributes.get(plain(name)) ?? null;
+      return of(this).attributes.get(checkedOptionAttribute(this, plain(name))) ?? null;
     },
     matches(wanted) { return matcher(wanted)(this, this); },
     closest(wanted) { const fits = matcher(wanted); for (const node of path(this).reverse()) if (isElement(node) && fits(node, this)) return node; return null; },
@@ -623,7 +691,10 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       of(this).open = false;
       closes?.(() => host.dispatch(this, "close", {currentTarget: this}));
     },
-    addEventListener(kind, listener, options) { of(this).listeners.push({kind, listener, options}); },
+    addEventListener(kind, listener, options) {
+      if (uncertainFocus && ["blur","focusout","focus","focusin"].includes(kind) && observesUncertainFocus(this)) throw refuse(`observing uncertain focus through ${kind} is not in ${VERSION}`);
+      of(this).listeners.push({kind, listener, options});
+    },
   });
 
   // For the proof, not for the source: look at the state, and press things.
@@ -637,7 +708,10 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
   host.document = closed("document", {
     createElement: (tag) => make(tag), createTextNode: words, createDocumentFragment: () => make("", DocumentFragment),
     createComment: (value) => { const node = make("", Comment); of(node).data = String(value); return node; }, hidden: false, body: make("body"),
-    get activeElement() { return focused ?? host.document.body; },
+    get activeElement() {
+      if (uncertainFocus) throw refuse(`activeElement while focus after disabling is uncertain is not in ${VERSION}`);
+      return focused ?? host.document.body;
+    },
     // What host.root() gave, in that order, is what the document holds.
     getElementById: (id) => { for (const root of roots) for (const node of below(root)) if (id && of(node).id === String(id)) return node; return null; },
     querySelector: (wanted) => { for (const root of roots) { const found = root.querySelector(wanted); if (found) return found; } return null; },
@@ -675,7 +749,15 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       if (of(form).attributes.has("novalidate")) continue;
       const type = inputType(of(field));
       if (["url", "email"].includes(type) && field.value !== "") throw refuse(`checking the URL or email of a form is not in ${VERSION}`);
-      if (["date", "month", "week", "time", "datetime-local", "range", "color"].includes(type) || attributes.has("multiple")) throw refuse(`checking this form field type is not in ${VERSION}`);
+      // An optional empty datetime-local with no date-specific constraint
+      // is valid, even under a hidden ancestor. Do not model nonempty local
+      // date parsing, normalisation, min/max or steps as though they are valid.
+      if (type === "datetime-local" && (field.value !== "" || ["min","max","step"].some((name) => attributes.has(name)))) throw refuse(`checking this datetime-local field is not in ${VERSION}`);
+      // The file picker hint accept and flag multiple do not constrain form
+      // submission of an optional empty picker. Native selection is not in
+      // this model; an externally supplied FileList could not attest it.
+      if (type === "file" && (field.value !== "" || Object.hasOwn(of(field).raw, "files"))) throw refuse(`checking a file selection is not in ${VERSION}`);
+      if (["date", "month", "week", "time", "range", "color"].includes(type) || attributes.has("multiple") && type !== "file") throw refuse(`checking this form field type is not in ${VERSION}`);
       if (type === "number") {
         // Only the already-covered integral default-step number fields. A
         // decimal step/base, bad text or unsupported constraint must refuse.
@@ -775,6 +857,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     if (self.tag === "select") bubble(element, "change");
   };
   host.dispatch = (element, kind, more = {}) => {
+    if (["keydown","keypress","keyup"].includes(kind) && uncertainFocus && of(uncertainFocus) === of(element)) throw refuse(`keyboard behaviour of a button whose focus is uncertain is not in ${VERSION}`);
     if (kind === "click" && !["input", "button", "select", "textarea", "a"].includes(of(element).tag) && path(element).some((one) => of(one).tag === "label")) throw refuse(`label activation is not in ${VERSION}`);
     if (kind === "click" && checkable(of(element))) {
       if (Object.keys(more).length) throw refuse(`checkable activation with extra event fields is not in ${VERSION}`);
