@@ -143,14 +143,33 @@ export async function primitives(browser, cases, expected) {
   const context = await browser.newContext();
   try {
     const page = await context.newPage(), broken = [];
+    await page.exposeFunction("__uiproofEdit", async (id, value) => {
+      if (id === "uiproof-edit-text") await page.locator("#uiproof-edit-text").fill(value);
+      else if (id === "uiproof-edit-select") await page.locator("#uiproof-edit-select").selectOption(value);
+      else throw new Error("the primitive edit case must name its actual control");
+    });
     for (const [name, run] of Object.entries(cases)) {
       const got = JSON.stringify(await page.evaluate(`(() => {
         const [run] = Object.values({${run}}), root = document.createElement("div");
         document.body.replaceChildren(root);
-        return run(document, root, AbortController, MutationObserver);
+        return run(document, root, AbortController, MutationObserver, Option, () => new Promise((done) => setTimeout(done, 50)), (element, value) => window.__uiproofEdit(element.id, value));
       })()`));
       if (got !== JSON.stringify(expected[name])) broken.push({name, got});
     }
+    // The host intentionally refuses validation rather than modelling it.
+    // Prove separately that the actual browser does NOT submit this form;
+    // source/source.test.mjs asserts the corresponding contract refusal.
+    const guarded = await page.evaluate(() => {
+      const root = document.createElement("div");
+      document.body.replaceChildren(root);
+      root.innerHTML = '<form><input required><input type="url" value="not a url"><button>Save</button></form>';
+      const form = root.querySelector("form"), button = root.querySelector("button"), seen = [];
+      button.addEventListener("click", () => seen.push("click"));
+      form.addEventListener("submit", (event) => { event.preventDefault(); seen.push("submit"); });
+      button.click();
+      return seen;
+    });
+    if (JSON.stringify(guarded) !== JSON.stringify(["click"])) broken.push({name: "validating form refuses invalid submission", got: JSON.stringify(guarded)});
     return broken;
   } finally {
     await context.close();

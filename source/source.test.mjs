@@ -16,18 +16,110 @@ import {closure, vendored} from "./vendor.mjs";
 const program = (text, edit) => new Program({file: "t.js", text}, edit);
 const limits = () => ({maxPaths: 1000, late: () => false});
 
-test("the primitive contract keeps its own promises", () => {
+test("the primitive contract keeps its own promises", async () => {
   assert.deepEqual(Object.keys(cases), Object.keys(expected));
   for (const [name, run] of Object.entries(cases)) {
-    const host = create();
-    assert.deepEqual(run(host.document, host.root(), host.abortController(false), host.MutationObserver), expected[name], name);
+    const due = [], host = create(undefined, [], {closes: (tell) => due.push(tell)});
+    const later = () => { for (const tell of due.splice(0)) tell(); };
+    assert.deepEqual(await run(host.document, host.root(), host.abortController(false), host.MutationObserver, host.Option, later, host.edit), expected[name], name);
+  }
+});
+
+test("the contract refuses what a browser does otherwise, or what nobody has asked one", () => {
+  const host = create(), root = host.root(), select = host.document.createElement("select"), dialog = host.document.createElement("dialog");
+  root.append(select, dialog);
+  select.append(new host.Option("A", "a"));
+  for (const wrong of [
+    () => select.options.map, () => select.options.item, () => { select.options.length = 0; }, () => root.options, () => root.text, () => root.onclose,
+    () => new host.Option("A"), () => new host.Option("A", 1), () => new host.Option("A", "a", true),
+    () => { root.innerHTML = `<select><optgroup disabled></optgroup></select>`; },
+    () => { root.innerHTML = `<select><div></div></select>`; },
+    () => root.setAttribute("disabled", ""),
+    () => root.outerHTML, () => { host.document.createElement("p").outerHTML = "<b></b>"; }, () => root.cloneNode(), () => root.cloneNode(false), () => select.cloneNode(true), () => dialog.cloneNode(true), () => { const styled = host.document.createElement("p"); styled.style.minHeight = "1px"; styled.cloneNode(true); },
+    () => root.onsubmit, () => root.readOnly, () => select.readOnly, () => root.insertAdjacentHTML("afterbegin", "x"), () => host.document.createElement("p").insertAdjacentHTML("beforebegin", "x"),
+    () => { root.innerHTML = "<textarea>\nx</textarea>"; },
+    () => { root.innerHTML = `<form><button>x</button></form>`; root.children[0].children[0].click(); },
+    ...["<input required>", `<input type="number" min="1" value="0">`].map((field) => () => { root.innerHTML = `<form>${field}<button>x</button></form>`; root.children[0].onsubmit = (event) => event.preventDefault(); root.children[0].children[1].click(); }),
+    () => { root.innerHTML = `<button popovertarget="m">x</button><div popover="manual" id="m"></div>`; root.children[0].click(); },
+    () => { root.innerHTML = `<button popovertarget="m">x</button><div popover id="m"></div>`; root.children[1].addEventListener("toggle", () => {}); root.children[0].click(); },
+    () => { root.innerHTML = `<button popovertarget="m">x</button><button popovertarget="n">x</button><div popover id="m"></div><div popover id="n"></div>`; root.children[0].click(); root.children[1].click(); },
+    () => root.children[2].remove(),
+    () => { root.innerHTML = `<select><option value="a" disabled>A</option></select>`; },
+  ]) assert.throws(wrong, Refusal, String(wrong));
+  const heard = host.document.createElement("dialog");
+  root.append(heard);
+  heard.onclose = () => {};
+  heard.showModal();
+  assert.throws(() => heard.close(), /when a dialog tells that it closed/);
+  const both = create(undefined, [], {closes() {}}), two = both.document.createElement("dialog");
+  both.root().append(two);
+  two.onclose = () => {};
+  two.addEventListener("close", () => {});
+  two.showModal();
+  assert.throws(() => two.close(), /which of onclose and a close listener/);
+});
+
+test("unsupported dataset spellings refuse on every property path", () => {
+  const host = create(), node = host.document.createElement("div");
+  for (const key of ["", "bad key", "bad-key", "bad?", "bad/", "bad\n", "ß", "constructor", "__proto__", Symbol("data")]) {
+    assert.throws(() => node.dataset[key], Refusal);
+    assert.throws(() => { node.dataset[key] = "x"; }, Refusal);
+    assert.throws(() => { delete node.dataset[key]; }, Refusal);
+    assert.throws(() => key in node.dataset, Refusal);
+    assert.throws(() => Object.getOwnPropertyDescriptor(node.dataset, key), Refusal);
+  }
+  for (const name of ["data-", "DATA-foo", "data-Foo", "data-bad key", "data-bad?", "data-bad/", "data-bad\n", "data-constructor", "data-__proto__"]) {
+    assert.throws(() => node.getAttribute(name), Refusal);
+    assert.throws(() => node.setAttribute(name, "x"), Refusal);
+    assert.throws(() => node.removeAttribute(name), Refusal);
+  }
+  assert.throws(() => Object.defineProperty(node.dataset, "theme", {value: "dark"}), Refusal);
+  assert.throws(() => Object.getPrototypeOf(node.dataset), Refusal);
+  assert.throws(() => Object.preventExtensions(node.dataset), Refusal);
+  const empty = host.root();
+  for (const selector of ["[DATA-foo]", "[data-constructor]", "div:not([data-])"]) {
+    assert.throws(() => empty.querySelector(selector), Refusal);
+    assert.throws(() => empty.querySelectorAll(selector), Refusal);
+  }
+});
+
+test("form primitives refuse constraints and unqualified activation", () => {
+  for (const [html, use] of [
+    ['<form><input type="url" value="not a url"><button>Save</button></form>', (root) => { root.querySelector("form").onsubmit = (event) => event.preventDefault(); root.querySelector("button").click(); }],
+    ['<form><input type="email" value="not an email"><button>Save</button></form>', (root) => { root.querySelector("form").onsubmit = (event) => event.preventDefault(); root.querySelector("button").click(); }],
+    ['<form><input type="number" value="1.5"><button>Save</button></form>', (root) => { root.querySelector("form").onsubmit = (event) => event.preventDefault(); root.querySelector("button").click(); }],
+    ['<form><input type="date" value="2026-12-31"><button>Save</button></form>', (root) => { root.querySelector("form").onsubmit = (event) => event.preventDefault(); root.querySelector("button").click(); }],
+    ['<form><input><button>Save</button></form>', (root) => { root.querySelector("input").required = true; root.querySelector("form").onsubmit = (event) => event.preventDefault(); root.querySelector("button").click(); }],
+    ['<label><input type="checkbox"><span>Choice</span></label>', (root) => root.querySelector("label").click()],
+    ['<label><input type="checkbox"><span>Choice</span></label>', (root) => root.querySelector("span").click()],
+    ['<input type="file">', (root) => { root.querySelector("input").value = "fake.pdf"; }],
+
+    ['', (root) => { root.innerHTML = '<form><input type="radio" name="m" form="other"></form>'; }],
+    ['<form><fieldset disabled><input type="checkbox"></fieldset></form>', (root) => root.querySelector("input").click()],
+    ['<input type="radio" name="m">', (root) => { root.querySelector("input").name = "new"; }],
+    ['<input type="checkbox">', (root) => { const input = root.querySelector("input"); input.addEventListener("click", () => input.remove()); input.click(); }],
+    ['<input type="text" disabled>', (root, host) => host.edit(root.querySelector("input"), "new")],
+    ['<div hidden><input type="text"></div>', (root, host) => host.edit(root.querySelector("input"), "new")],
+    ['<select><option value="old">Old</option><option hidden value="new">New</option></select>', (root, host) => host.edit(root.querySelector("select"), "new")],
+    ['<select><optgroup hidden><option value="new">New</option></optgroup></select>', (root, host) => host.edit(root.querySelector("select"), "new")],
+    ['<input type="checkbox">', (root) => { const input = root.querySelector("input"); input.addEventListener("click", (event) => event.isTrusted); input.click(); }],
+    ['<input type="checkbox">', (root) => { const input = root.querySelector("input"); input.addEventListener("click", (event) => { event.target = root; }); input.click(); }],
+    ['<input type="checkbox">', (root) => { const input = root.querySelector("input"); input.addEventListener("click", (event) => { event.currentTarget = root; }); input.click(); }],
+    ['<input type="checkbox">', (root) => { const input = root.querySelector("input"); input.addEventListener("click", (event) => { event.type = "change"; }); input.click(); }],
+
+  ]) {
+    const host = create(), root = host.root();
+    root.innerHTML = html;
+    assert.throws(() => use(root, host), Refusal);
   }
 });
 
 test("a primitive outside the contract refuses", () => {
   for (const use of [
     ({document}) => document.createElement("div").innerHTML,
-    ({document}) => { document.createElement("div").innerHTML = "x"; },
+    ({document}) => { document.createElement("div").innerHTML = "<script>x</script>"; },
+    ({document}) => { document.createElement("div").innerHTML = "<div onclick=\"x\"></div>"; },
+    ({document}) => document.createElement("div").open,
     ({document}) => document.createElement("div").querySelector("div ~ p"),
     ({document}) => document.createElement("div").setAttribute("class", "x"),
     ({document}) => document.body.style.color,
