@@ -21,7 +21,7 @@ test("the primitive contract keeps its own promises", async () => {
   for (const [name, run] of Object.entries(cases)) {
     const due = [], host = create(undefined, [], {closes: (tell) => due.push(tell)});
     const later = () => { for (const tell of due.splice(0)) tell(); };
-    assert.deepEqual(await run(host.document, host.root(), host.abortController(false), host.MutationObserver, host.Option, later, host.edit), expected[name], name);
+    assert.deepEqual(await run(host.document, host.root(), host.abortController(false), host.MutationObserver, host.Option, later, host.edit, () => {}), expected[name], name);
   }
 });
 
@@ -59,6 +59,60 @@ test("the contract refuses what a browser does otherwise, or what nobody has ask
   assert.throws(() => two.close(), /which of onclose and a close listener/);
 });
 
+test("unqualified focused-disable paths refuse rather than moving focus", () => {
+  for (const use of [
+    (host, root) => { root.innerHTML = '<input>'; const input = root.firstElementChild; input.focus(); input.disabled = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; stop.hidden = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; root.hidden = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; stop.remove(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><button type="button">Next</button>'; const [stop,next] = root.children; stop.addEventListener("blur", () => {}); stop.focus(); stop.disabled = true; next.focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><input>'; const [stop,input] = root.children; stop.focus(); stop.disabled = true; input.focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><fieldset disabled><button type="button">Next</button></fieldset>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; root.querySelector("fieldset button").focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><dialog><button type="button">Next</button></dialog>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; root.querySelector("dialog button").focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><div popover><button type="button">Next</button></div>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; root.querySelector("[popover] button").focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><button type="button" form="outside">Next</button>'; const [stop,next] = root.children; stop.focus(); stop.disabled = true; next.focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><button type="button">Next</button>'; const [stop,next] = root.children; stop.onblur = () => {}; stop.focus(); stop.disabled = true; next.focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><button type="button">Next</button>'; const [stop,next] = root.children; next.onfocus = () => {}; stop.focus(); stop.disabled = true; next.focus(); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.style.minHeight = "1px"; stop.disabled = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button><button type="button">Next</button>'; const [stop,next] = root.children; stop.focus(); stop.disabled = true; next.style.minHeight = "1px"; next.focus(); },
+
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; host.dispatch(stop, "keydown", {key:"Enter"}); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; void host.document.activeElement; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; stop.disabled = false; void host.document.activeElement; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; root.addEventListener("focusout", () => {}); stop.focus(); stop.disabled = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; root.addEventListener("focusout", () => {}); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; stop.onblur = () => {}; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; host.document.body.addEventListener("focusout", () => {}); stop.focus(); stop.disabled = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; host.document.body.onfocusout = () => {}; stop.focus(); stop.disabled = true; },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; host.document.body.addEventListener("focusout", () => {}); },
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; host.document.body.onfocusout = () => {}; },
+
+    (host, root) => { root.innerHTML = '<button type="button">Stop</button>'; const stop = root.firstElementChild; stop.focus(); stop.disabled = true; stop.disabled = false; stop.hidden = true; },
+
+  ]) { const host = create(undefined, ["onblur","onfocus","onfocusout","onfocusin"]); assert.throws(() => use(host, host.root()), Refusal, use.toString()); }
+});
+
+test("option value does not imply unsupported selectedness or datalist APIs", () => {
+  const host = create(), root = host.root();
+  root.innerHTML = '<select><option value="a">A</option></select><datalist><option value="b"></option></datalist>';
+  const select = root.querySelector("select"), option = select.querySelector("option"), list = root.querySelector("datalist");
+  assert.throws(() => { option.value = Symbol("bad"); }, Refusal);
+  assert.throws(() => { option.value = {}; }, Refusal);
+  assert.throws(() => { option.selected = false; }, Refusal);
+  assert.throws(() => option.setAttribute("selected", ""), Refusal);
+  assert.throws(() => option.removeAttribute("selected"), Refusal);
+  for (const name of ["VALUE","Value","SELECTED","Selected"]) {
+    assert.throws(() => option.getAttribute(name), Refusal);
+    assert.throws(() => option.setAttribute(name, "x"), Refusal);
+    assert.throws(() => option.removeAttribute(name), Refusal);
+    assert.throws(() => root.querySelector("[" + name + "]"), Refusal);
+    assert.throws(() => { host.root().innerHTML = "<option " + name + '="x"></option>'; }, Refusal);
+  }
+  assert.throws(() => list.options, Refusal);
+  assert.throws(() => list.querySelector("option:checked"), Refusal);
+  assert.equal(select.value, "a");
+});
+
 test("unsupported dataset spellings refuse on every property path", () => {
   const host = create(), node = host.document.createElement("div");
   for (const key of ["", "bad key", "bad-key", "bad?", "bad/", "bad\n", "ß", "constructor", "__proto__", Symbol("data")]) {
@@ -81,6 +135,27 @@ test("unsupported dataset spellings refuse on every property path", () => {
     assert.throws(() => empty.querySelector(selector), Refusal);
     assert.throws(() => empty.querySelectorAll(selector), Refusal);
   }
+});
+
+test("optional empty form compatibility does not waive validation", () => {
+  for (const field of [
+    '<input type="datetime-local" required>',
+    '<input type="datetime-local" value="2027-01-01T09:30">',
+    '<input type="datetime-local" min="2027-01-01T00:00">',
+    '<input type="file" accept="image/*" multiple required hidden>',
+    '<select multiple><option value="a">A</option></select>',
+    '<input type="email" multiple>',
+  ]) {
+    const host = create(), root = host.root();
+    root.innerHTML = '<form>' + field + '<button>Save</button></form>';
+    root.querySelector("form").onsubmit = (event) => event.preventDefault();
+    assert.throws(() => root.querySelector("button").click(), Refusal, field);
+  }
+  const host = create(), root = host.root(), form = host.document.createElement("form");
+  const file = host.element("input", {files: []}), button = host.document.createElement("button");
+  file.type = "file"; form.append(file, button); root.append(form);
+  form.onsubmit = (event) => event.preventDefault();
+  assert.throws(() => button.click(), Refusal);
 });
 
 test("form primitives refuse constraints and unqualified activation", () => {

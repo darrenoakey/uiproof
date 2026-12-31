@@ -5,7 +5,7 @@
 // A case gets a document, an attached root, AbortController, MutationObserver,
 // Option, later, which waits until the tasks that are due have run, and edit,
 // which performs a native browser fill or selection in the browser lane. It returns
-// plain data, or the promise of it.
+// plain data, or the promise of it. frame waits until the next browser frame.
 export const cases = {
   "text replaces children"(document, root) {
     const child = document.createElement("div");
@@ -306,6 +306,22 @@ export const cases = {
     c.textContent = " Own  text ";
     return [a.text, a.value, a.getAttribute("value"), a.textContent, a.isConnected, b.text, b.value, b.getAttribute("value"), c.text, c.value, c.getAttribute("value")];
   },
+  "option value reflects its attribute without changing selected choice"(document, root) {
+    root.innerHTML = '<select><option value="old">Old</option><option selected="selected">  Named  chosen </option></select><datalist><option value="model-a"></option><option> Model  B </option></datalist>';
+    const [select,list] = [...root.children], [first,chosen] = [...select.options], [model,fallback] = [...list.querySelectorAll("option")];
+    const initial = [first.value, chosen.value, chosen.getAttribute("value"), chosen.getAttribute("selected"), select.value, select.querySelector("option:checked") === chosen, model.value, fallback.value];
+    chosen.value = "tier-a"; model.value = 17; fallback.value = "";
+    const reflected = [chosen.getAttribute("value"), select.value, select.querySelector("option:checked") === chosen, model.getAttribute("value"), fallback.getAttribute("value"), fallback.value];
+    chosen.removeAttribute("value"); model.removeAttribute("value"); fallback.removeAttribute("value");
+    const without = [chosen.value, select.value, model.value, fallback.value, chosen.getAttribute("value")];
+    chosen.textContent = "  New  name  "; const textChanged = select.value;
+    const dynamic = document.createElement("option"); dynamic.value = "new-tier"; dynamic.textContent = "Readable";
+    const nextModel = document.createElement("option"); nextModel.value = "new-model";
+    select.replaceChildren(dynamic); list.replaceChildren(nextModel);
+    const replacement = [dynamic.value, dynamic.getAttribute("value"), select.value, select.querySelector("option:checked") === dynamic, nextModel.value, list.querySelector("option") === nextModel];
+    dynamic.value = "changed-tier"; nextModel.value = "changed-model";
+    return [initial, reflected, without, textChanged, replacement, select.value, select.querySelector("option:checked") === dynamic, nextModel.getAttribute("value")];
+  },
   "options is always what a select offers now, and no array"(document, root, AbortController, MutationObserver, Option) {
     const a = document.createElement("select"), {options} = a, before = [options.length, a.value], one = new Option("One", "1"), two = new Option("Two", "2");
     a.replaceChildren(one, two);
@@ -348,6 +364,30 @@ export const cases = {
     const during = [a.disabled, a.value, a.matches("[disabled]")];
     a.disabled = false;
     return [before, ...during, a.matches("[disabled]")];
+  },
+  async "a native button disabled while focused suppresses clicks through reenable"(document, root, AbortController, MutationObserver, Option, later, edit, frame) {
+    root.innerHTML = '<button type="button">Stop</button>';
+    const stop = root.firstElementChild, seen = [];
+    stop.onclick = () => { seen.push("click"); stop.disabled = true; };
+    stop.focus(); const focusedBefore = document.activeElement === stop;
+    stop.click(); const immediate = stop.disabled;
+    await Promise.resolve(); const microtask = stop.disabled;
+    await frame(); const framed = stop.disabled;
+    await later(); const settled = stop.disabled;
+    // The actual focus can now differ by browser and timing. This contract
+    // observes disabled state and click suppression, not that focus.
+    stop.focus(); stop.click(); const refused = stop.disabled;
+    stop.disabled = false; const enabled = !stop.disabled;
+    stop.focus(); const refocused = document.activeElement === stop;
+    return [focusedBefore, immediate, microtask, framed, settled, refused, enabled, refocused, seen];
+  },
+  "explicit focus can move to another native button with no focus listeners"(document, root) {
+    root.innerHTML = '<button type="button">Stop</button><button type="button">Next</button>';
+    const [stop, next] = [...root.children];
+    stop.focus(); stop.disabled = true;
+    next.focus(); const moved = document.activeElement === next;
+    stop.disabled = false; stop.focus();
+    return [moved, document.activeElement === stop, stop.disabled];
   },
   "a control written as disabled is, and hears no click"(document, root) {
     root.innerHTML = `<button type="button" disabled>x</button><select disabled></select>`;
@@ -392,6 +432,14 @@ export const cases = {
     a.disabled = true; a.click(); seen.push("disabled");
     a.disabled = false; stop = true; a.click(); seen.push("prevented");
     stop = false; form.remove(); a.click(); seen.push("detached");
+    return seen;
+  },
+  "optional empty datetime-local and multiple file fields do not prevent submit"(document, root) {
+    root.innerHTML = '<form><div hidden><input id="when" type="datetime-local" value=""></div><input id="files" type="file" accept="image/*" multiple hidden><button type="submit">Save</button></form>';
+    const form = root.querySelector("form"), when = root.querySelector("#when"), files = root.querySelector("#files"), save = root.querySelector("button"), seen = [];
+    save.addEventListener("click", () => seen.push("click"));
+    form.onsubmit = (event) => { event.preventDefault(); seen.push([event.type, event.target === form, when.type, when.value, files.type, files.value, files.hasAttribute("multiple"), files.getAttribute("accept")]); };
+    save.click();
     return seen;
   },
   "a field can be read only, and still be given a value"(document, root) {
@@ -630,14 +678,18 @@ export const expected = {
   "replaceWith puts a node in the same place": ["cb", false, true],
   "a select keeps its chosen value": ["recent", "tool", "recent"],
   "an option made from a label and a value has both": ["Two words", "v", "v", "  Two  words ", false, "None", "", "", "Own text", "Own text", null],
+  "option value reflects its attribute without changing selected choice": [["old","Named chosen",null,"selected","Named chosen",true,"model-a","Model B"],["tier-a","tier-a",true,"17","",""],["Named chosen","Named chosen","","Model B",null],"New name",["new-tier","new-tier","new-tier",true,"new-model",true],"changed-tier",true,"changed-model"],
   "options is always what a select offers now, and no array": [[0, ""], true, 2, true, true, true, ["1", "2"], false],
   "a select whose choice is gone takes its first option": ["", "a", "b", "d", "d", "", "e", "e", ""],
   "a select offers the options of its groups in their place": [["b", 4, "z,a,b,c", 3], true, "c", ["a", "a,b"], "b", ["a", ""]],
   "a select can be disabled, and keeps its choice": [false, true, "b", true, false],
+  "a native button disabled while focused suppresses clicks through reenable": [true,true,true,true,true,true,true,true,["click"]],
+  "explicit focus can move to another native button with no focus listeners": [true,true,false],
   "a control written as disabled is, and hears no click": [true, 0, false, 1, true],
   "a button shows and hides the popover it names, after its click is heard": [false, [false], true, false, false, [false, false, true], false],
   "a popover stays as it is for a prevented click, a disabled button, and one that names nothing": [false, false, false],
   "a submit button tells its form, after its own click is heard": [null, "click", ["submit", true, true], "clicked", "plain button", ["submit", true, true], "button of no type", "disabled", "click", "prevented", "click", "detached"],
+  "optional empty datetime-local and multiple file fields do not prevent submit": ["click",["submit",true,"datetime-local","","file","",true,"image/*"]],
   "a field can be read only, and still be given a value": [false, true, "b", true, false, false],
   "a text area has its own text until it is given a value": ["one\ntwo", "z", "one\ntwo"],
   "insertAdjacentHTML at the end leaves what is there": [2, true, "p", 2, "x", "123"],

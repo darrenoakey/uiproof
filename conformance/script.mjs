@@ -152,7 +152,7 @@ export async function primitives(browser, cases, expected) {
       const got = JSON.stringify(await page.evaluate(`(() => {
         const [run] = Object.values({${run}}), root = document.createElement("div");
         document.body.replaceChildren(root);
-        return run(document, root, AbortController, MutationObserver, Option, () => new Promise((done) => setTimeout(done, 50)), (element, value) => window.__uiproofEdit(element.id, value));
+        return run(document, root, AbortController, MutationObserver, Option, () => new Promise((done) => setTimeout(done, 50)), (element, value) => window.__uiproofEdit(element.id, value), () => new Promise((done) => requestAnimationFrame(done)));
       })()`));
       if (got !== JSON.stringify(expected[name])) broken.push({name, got});
     }
@@ -170,6 +170,55 @@ export async function primitives(browser, cases, expected) {
       return seen;
     });
     if (JSON.stringify(guarded) !== JSON.stringify(["click"])) broken.push({name: "validating form refuses invalid submission", got: JSON.stringify(guarded)});
+    // The proof driver does not simulate native focus timing. Observe the
+    // synchronous setter separately: the later blur is not a stable promise.
+    const setter = await page.evaluate(() => {
+      document.body.innerHTML = '<button id="uiproof-focus-setter" type="button">Stop</button>';
+      const stop = document.querySelector("#uiproof-focus-setter"), seen = [];
+      stop.addEventListener("blur", () => seen.push("blur"));
+      stop.addEventListener("focusout", () => seen.push("focusout"));
+      stop.focus(); const before = document.activeElement === stop;
+      stop.disabled = true;
+      return [before, document.activeElement === stop, stop.disabled, [...seen]];
+    });
+    if (JSON.stringify(setter) !== JSON.stringify([true,true,true,[]])) broken.push({name: "native focused button retains focus through synchronous disable", got: JSON.stringify(setter)});
+    // Observe one actual Enter activation. Focus can blur after keyup; the
+    // source contract deliberately refuses those later focus observations.
+    await page.evaluate(() => {
+      document.body.innerHTML = '<button id="uiproof-focus-stop" type="button">Stop</button>';
+      const stop = document.querySelector("#uiproof-focus-stop");
+      window.__uiproofFocusedDisable = [];
+      const active = () => document.activeElement === stop;
+      for (const kind of ["keydown","keypress","click","blur","focusout","keyup"]) stop.addEventListener(kind, (event) => window.__uiproofFocusedDisable.push([event.type,active(),stop.disabled]));
+      stop.addEventListener("click", () => { stop.disabled = true; });
+    });
+    await page.locator("#uiproof-focus-stop").focus();
+    await page.keyboard.press("Enter");
+    const actual = await page.evaluate(() => {
+      const stop = document.querySelector("#uiproof-focus-stop");
+      return [document.activeElement === stop, stop.disabled, window.__uiproofFocusedDisable];
+    });
+    const prefix = [["keydown",true,false],["keypress",true,false],["click",true,false],["keyup",true,true]];
+    const suffix = actual[2].slice(prefix.length);
+    const later = actual[0] ? suffix.length === 0 : JSON.stringify(suffix) === JSON.stringify([["blur",false,true],["focusout",false,true]]);
+    if (!actual[1] || JSON.stringify(actual[2].slice(0,prefix.length)) !== JSON.stringify(prefix) || !later) broken.push({name: "one real Enter disables its native button with focus retained through keyup", got: JSON.stringify(actual)});
+    // Individually required empty native controls must still prevent submit;
+    // optional compatibility above does not turn validation off.
+    const required = await page.evaluate(() => {
+      const result = [];
+      for (const field of ['<input type="datetime-local" required>', '<input type="file" accept="image/*" multiple required hidden>']) {
+        const root = document.createElement("div");
+        document.body.replaceChildren(root);
+        root.innerHTML = '<form>' + field + '<button>Save</button></form>';
+        const form = root.querySelector("form"), button = root.querySelector("button"), seen = [];
+        button.addEventListener("click", () => seen.push("click"));
+        form.addEventListener("submit", (event) => { event.preventDefault(); seen.push("submit"); });
+        button.click();
+        result.push(seen);
+      }
+      return result;
+    });
+    if (JSON.stringify(required) !== JSON.stringify([["click"],["click"]])) broken.push({name: "required empty datetime-local and multiple file each prevent submit", got: JSON.stringify(required)});
     return broken;
   } finally {
     await context.close();
