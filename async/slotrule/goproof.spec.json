@@ -1,0 +1,33 @@
+{
+  "package": "slotrule",
+  "requirements": "REQUIREMENTS.md",
+  "requirements_sha256": "2ef29b128980bcaed24f50e9357d8d0f11a1901541cd971a85372e8b7d461062",
+  "package_spec_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "obligations": [
+    {
+      "id": "SLOT-BEGIN",
+      "func": "Begin",
+      "requirement": "SLOT-BEGIN",
+      "contract_sha256": "7e785d8a4b81af82850ad0adcf52b0094befd6bbee735d25fa44ebd0f1cf14fb"
+    },
+    {
+      "id": "SLOT-RESET",
+      "func": "Reset",
+      "requirement": "SLOT-RESET",
+      "contract_sha256": "4ecf1df9aa57970df79b9f6892e7601dcd2ee81e72d582576a0001ae4a523682"
+    },
+    {
+      "id": "SLOT-COLLAPSE",
+      "func": "Collapse",
+      "requirement": "SLOT-COLLAPSE",
+      "contract_sha256": "ed70aefa3ee1065610aaf6a23466f2b3be95e671fa6f19d2c3bbc0b8959566c7"
+    },
+    {
+      "id": "SLOT-SETTLE",
+      "func": "Settle",
+      "requirement": "SLOT-SETTLE",
+      "contract_sha256": "021d95a11778345409ed96c09e4d69db22f0867b7bd267e215a317348cbbeec2"
+    }
+  ],
+  "assumptions": []
+}

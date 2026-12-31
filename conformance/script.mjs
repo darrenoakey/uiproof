@@ -1,0 +1,158 @@
+// The held-reply script: a page, a server that holds every reply, and the steps
+// of the reopened row. It starts no process and needs nothing but Node.
+import {createHash} from "node:crypto";
+import {createServer} from "node:http";
+
+const WAIT = 20000;
+
+// Records facts the host cannot colour: the DOM when each request leaves, every
+// DOM mutation, and how many replies have been handled.
+const recorder = `
+  window.lane = {delivered: 0, mutations: 0, atRequest: []};
+  window.look = () => {
+    const button = document.getElementById("row"), children = document.getElementById("children");
+    return {
+      expanded: button.getAttribute("aria-expanded"), busy: button.getAttribute("aria-busy"),
+      visible: children.checkVisibility(),
+      lines: [...children.children].map((line) => line.getAttribute("role") + ": " + line.textContent),
+    };
+  };
+  const send = window.fetch;
+  window.fetch = (...args) => {
+    if (document.getElementById("row")?.disabled === false) lane.atRequest.push(look());
+    return send(...args);
+  };
+  window.addEventListener("uiproof-delivered", () => { lane.delivered += 1; });
+`;
+const pageHTML = `<!doctype html><html lang="en"><meta charset="utf-8"><title>row</title>
+<button id="row" disabled aria-expanded="false" aria-busy="false" aria-controls="children">Activity</button>
+<div id="children" hidden></div>
+<script>${recorder}
+  new MutationObserver((records) => { lane.mutations += records.length; })
+    .observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+</script>
+<script src="/wasm_exec.js"></script>
+<script>
+  const program = new Go();
+  WebAssembly.instantiateStreaming(fetch("/host.wasm"), program.importObject).then((made) => program.run(made.instance));
+</script></html>`;
+
+// serve holds every reply until the script delivers it. Openings of the one row
+// are told apart only by the order in which their requests came.
+async function serve(wasm, wasmExec) {
+  const openings = [], urls = [], waiting = [];
+  const server = createServer((request, response) => {
+    const send = (type, body) => response.writeHead(200, {"Content-Type": type, "Cache-Control": "no-store"}).end(body);
+    if (request.url === "/") return send("text/html", pageHTML);
+    if (request.url === "/host.wasm") return send("application/wasm", wasm);
+    if (request.url === "/wasm_exec.js") return send("text/javascript", wasmExec);
+    if (!request.url.startsWith("/children")) return response.writeHead(404).end();
+    response.writeHead(200, {"Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"});
+    response.flushHeaders();
+    openings.push(response);
+    urls.push(request.url);
+    waiting.splice(0).forEach((check) => check());
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    url: `http://127.0.0.1:${server.address().port}/`, urls,
+    async arrived(count) {
+      const late = AbortSignal.timeout(WAIT);
+      while (openings.length < count) {
+        await new Promise((done, fail) => {
+          waiting.push(done);
+          late.addEventListener("abort", () => fail(new Error(`request ${count} did not arrive`)), {once: true});
+        });
+      }
+    },
+    deliver: (n) => openings[n - 1].write(`${JSON.stringify(`children A${n}`)}\n`),
+    close() { server.closeAllConnections(); server.close(); },
+  };
+}
+
+const collapsed = {expanded: "false", busy: "false", visible: false, lines: []};
+const busy = {expanded: "true", busy: "true", visible: true, lines: ["status: Loading child activity…"]};
+const shows = (text) => ({expanded: "true", busy: "false", visible: true, lines: [`listitem: ${text}`]});
+
+class Mismatch extends Error {}
+
+// script is the reopened-row scenario of the model. It returns what was seen,
+// and stops at the first step that differs.
+async function script(page, server) {
+  const steps = [], pictures = {};
+  let requests = 0, delivered = 0;
+  const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const step = async (name, want, act, {silent = false} = {}) => {
+    const before = await page.evaluate(() => lane.mutations);
+    await act();
+    await twoFrames();
+    const seen = await page.evaluate(() => ({dom: look(), mutations: lane.mutations, atRequest: lane.atRequest}));
+    const mutations = seen.mutations - before;
+    steps.push({step: name, dom: seen.dom, mutations});
+    const wrong = [];
+    if (JSON.stringify(seen.dom) !== JSON.stringify(want)) wrong.push(`the DOM is ${JSON.stringify(seen.dom)}, not ${JSON.stringify(want)}`);
+    if (silent && mutations !== 0) wrong.push(`${mutations} DOM mutation(s) for a reply that must do nothing`);
+    if (seen.atRequest.length !== requests) wrong.push(`${seen.atRequest.length} request(s) left the page, not ${requests}`);
+    if (seen.atRequest.some((dom) => JSON.stringify(dom) !== JSON.stringify(busy))) wrong.push("a request left before the busy row was in the DOM");
+    if (wrong.length) throw Object.assign(new Mismatch(wrong.join("; ")), {step: name, steps});
+  };
+  const click = () => page.click("#row", {timeout: WAIT});
+  const open = async () => { await click(); await server.arrived(++requests); };
+  const deliver = (n) => async () => {
+    server.deliver(n);
+    delivered += 1;
+    await page.waitForFunction((count) => lane.delivered >= count, delivered, {timeout: WAIT});
+  };
+  const picture = async (name) => { pictures[name] = createHash("sha256").update(await page.screenshot()).digest("hex"); };
+
+  await page.goto(server.url, {timeout: WAIT});
+  await page.waitForFunction(() => document.getElementById("row").disabled === false, null, {timeout: WAIT});
+  await picture("collapsed");
+  await step("open A1", busy, open);
+  await picture("busy");
+  await step("close", collapsed, click);
+  await step("reopen as A2", busy, open);
+  if (server.urls[0] !== server.urls[1]) throw new Error("the openings asked for different resources, so the script shows nothing");
+  await step("deliver A1 late", busy, deliver(1), {silent: true});
+  await step("deliver A2", shows("children A2"), deliver(2));
+  await picture("loaded");
+  await step("repeat A1", shows("children A2"), deliver(1), {silent: true});
+  await step("repeat A2", shows("children A2"), deliver(2), {silent: true});
+  if (new Set(Object.values(pictures)).size !== 3) throw Object.assign(new Mismatch("screenshots of the collapsed, busy and loaded row are not all different"), {step: "pictures", steps});
+  return {steps, pictures};
+}
+
+// attempt runs the script once against one host.
+export async function attempt(browser, wasm, wasmExec) {
+  const server = await serve(wasm, wasmExec);
+  const context = await browser.newContext({viewport: {width: 400, height: 200}});
+  try {
+    return {conforms: true, ...await script(await context.newPage(), server)};
+  } catch (error) {
+    if (!(error instanceof Mismatch)) throw error;
+    return {conforms: false, failed: error.step, because: error.message, steps: error.steps};
+  } finally {
+    await context.close();
+    server.close();
+  }
+}
+
+// primitives runs the contract that source proofs rely on against the engine's
+// own document, and returns the promises it does not keep.
+export async function primitives(browser, cases, expected) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage(), broken = [];
+    for (const [name, run] of Object.entries(cases)) {
+      const got = JSON.stringify(await page.evaluate(`(() => {
+        const [run] = Object.values({${run}}), root = document.createElement("div");
+        document.body.replaceChildren(root);
+        return run(document, root, AbortController, MutationObserver);
+      })()`));
+      if (got !== JSON.stringify(expected[name])) broken.push({name, got});
+    }
+    return broken;
+  } finally {
+    await context.close();
+  }
+}

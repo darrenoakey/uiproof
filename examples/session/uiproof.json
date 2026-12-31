@@ -1,0 +1,86 @@
+{
+  "name": "session",
+  "app": "examples/session/app",
+  "proof": "examples/session/proof",
+  "transitions": ["async", "async/slotrule"],
+  "scalar": {
+    "async/slotrule": ["SLOT-BEGIN", "SLOT-RESET", "SLOT-COLLAPSE", "SLOT-SETTLE"]
+  },
+  "limits": {"max_states": 100000, "model_seconds": 20, "solve_seconds": 10, "command_seconds": 240},
+  "mutants": [
+    {
+      "name": "obsolete-reply-reopens",
+      "file": "async/disclosure.go",
+      "old": "\tif !accepted {\n\t\treturn d, nil\n\t}\n",
+      "new": "\tif !accepted {\n\t\td.expanded = true\n\t\treturn d, []Effect[DisclosureView[T]]{commit(d.View())}\n\t}\n",
+      "scenario": "An obsolete reply cannot reopen the row or overwrite it",
+      "events": 3
+    },
+    {
+      "name": "collapse-keeps-generation",
+      "file": "async/disclosure.go",
+      "old": "\t\td.slot = d.slot.Collapse()\n",
+      "new": "",
+      "scenario": "Collapsing abandons the held request",
+      "events": 2
+    },
+    {
+      "name": "request-before-busy",
+      "file": "async/disclosure.go",
+      "old": "\t\teffects = append(effects, fetch[DisclosureView[T]](generation))\n",
+      "new": "\t\teffects = append([]Effect[DisclosureView[T]]{fetch[DisclosureView[T]](generation)}, effects...)\n",
+      "scenario": "Opening shows the busy row before the request is held",
+      "events": 1
+    },
+    {
+      "name": "select-keeps-old-request",
+      "file": "async/panel.go",
+      "old": "p.slot.Reset().Begin()",
+      "new": "p.slot.Begin()",
+      "scenario": "A late response cannot replace the newly selected EGM progress",
+      "events": 3
+    },
+    {
+      "name": "any-reply-settles",
+      "file": "async/slotrule/slotrule.go",
+      "old": "\tif phase != Loading || reply != generation {\n",
+      "new": "\tif phase != Loading {\n",
+      "scenario": "An obsolete reply cannot reopen the row or overwrite it",
+      "events": 4,
+      "obligation": "SLOT-SETTLE"
+    },
+    {
+      "name": "noop-renderer",
+      "file": "async/hostmodel/hostmodel.go",
+      "old": "\t\t\th.Surface = effect.View\n",
+      "new": "",
+      "scenario": "Reopening the same row takes only its newest opening's reply",
+      "events": 1
+    },
+    {
+      "name": "resource-key-only",
+      "file": "async/disclosure.go",
+      "old": "\tslot, accepted := d.slot.Settle(reply)\n",
+      "new": "\treply.Generation = d.slot.generation // any reply for this row will do\n\tslot, accepted := d.slot.Settle(reply)\n",
+      "scenario": "Reopening the same row takes only its newest opening's reply",
+      "events": 4
+    },
+    {
+      "name": "completion-not-shown",
+      "file": "async/disclosure.go",
+      "old": "\td.slot = slot\n\treturn d, []Effect[DisclosureView[T]]{commit(d.View())}\n",
+      "new": "\td.slot = slot\n\treturn d, nil\n",
+      "scenario": "Reopening the same row takes only its newest opening's reply",
+      "events": 2
+    },
+    {
+      "name": "repeat-settles-again",
+      "file": "async/slotrule/slotrule.go",
+      "old": "\tif phase != Loading || reply != generation {\n",
+      "new": "\tif phase == Idle || reply != generation {\n",
+      "scenario": "Reopening the same row takes only its newest opening's reply",
+      "events": 7,
+      "obligation": "SLOT-SETTLE"
+    }
+  ]
+}
