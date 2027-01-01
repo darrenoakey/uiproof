@@ -1,0 +1,142 @@
+{
+  "schema": "uiproof.source-proof/1",
+  "status": "holds",
+  "strict": false,
+  "source": {
+    "commit": "32f612dbfdf659d9a8e44b8cccedf9a2f99f90e6",
+    "file": "examples/dialog/app.js",
+    "blob": "edc22e8a8d4b321fd07045d00bcb2428b9d1eee4",
+    "sha256": "a92808b1ebea7cc3c8cd8dfb2f4ef3e1847005ab2830448ddd8bd6a9bd7a20c1",
+    "modules": []
+  },
+  "proof": {
+    "spec": "examples/dialog.mjs",
+    "spec_sha256": "595a4d6a41e883e68815585b1a50fe31c71b5685e870bd7954a0e183d6f647be",
+    "spec_files_sha256": {
+      "bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+      "examples/dialog.mjs": "595a4d6a41e883e68815585b1a50fe31c71b5685e870bd7954a0e183d6f647be",
+      "explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555",
+      "primitives.mjs": "87fd54b309215fe4c169400a6d2a4a2146fba3338d9a3b7d71209b8c0d84c05d"
+    },
+    "primitives": "uiproof.primitives/19",
+    "node": "v24.24.0",
+    "engine_sha256": {
+      "bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+      "explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555",
+      "primitives.mjs": "87fd54b309215fe4c169400a6d2a4a2146fba3338d9a3b7d71209b8c0d84c05d",
+      "prove.mjs": "d10d6c07f348c3a8e5d3321b8e1d1ae1a003f1181042ee3a543ea12cc4a1e968"
+    }
+  },
+  "boundaries": [
+    "Production mountDetails creates the buttons and details panel. The primitive contract observes their connected nodes, hidden property and text, not pixels or CSS layout.",
+    "The host starts with one empty root and supplies the document primitive. HTML parser/bootstrap, physical pointing and focus are not exercised.",
+    "Every order of up to four presses: either item at each step, or Close while the details are open. The panel is nonmodal."
+  ],
+  "cases": [
+    {
+      "case": "Details buttons open their own content",
+      "status": "holds",
+      "paths": 44,
+      "events": 176,
+      "states": 69,
+      "longest": 4,
+      "reached": {
+        "Blue kite has its own name and size": 72,
+        "Selecting while open changes the panel": 40,
+        "Green bench has its own name and size": 72,
+        "Close hides the panel": 32
+      },
+      "milliseconds": 66,
+      "cpu_milliseconds": 89
+    }
+  ],
+  "unexecuted": [],
+  "bound": {
+    "mountDetails": {
+      "kind": "function",
+      "line": 1,
+      "sha256": "faa20f252cd1e8c0811c0633825fb28b924e7939d9d3eba871a6b89277aae61c"
+    }
+  },
+  "proof_milliseconds": 111,
+  "proof_cpu_milliseconds": 282,
+  "mutants": [
+    {
+      "name": "missing-button",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "a Details button is missing or not available",
+        "trace": []
+      }
+    },
+    {
+      "name": "wrong-title",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the dialog shows the wrong title",
+        "trace": [
+          "press Details: Green bench"
+        ]
+      }
+    },
+    {
+      "name": "field-outside-dialog",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the dialog fields are missing or not visible within it",
+        "trace": [
+          "press Details: Blue kite"
+        ]
+      }
+    },
+    {
+      "name": "field-hidden",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the dialog fields are missing or not visible within it",
+        "trace": [
+          "press Details: Blue kite"
+        ]
+      }
+    },
+    {
+      "name": "wrong-size",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the dialog shows the wrong size",
+        "trace": [
+          "press Details: Green bench"
+        ]
+      }
+    },
+    {
+      "name": "not-opened",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the selected details did not open",
+        "trace": [
+          "press Details: Blue kite"
+        ]
+      }
+    },
+    {
+      "name": "does-not-close",
+      "refused": true,
+      "by": {
+        "case": "Details buttons open their own content",
+        "because": "the details panel is not closed",
+        "trace": [
+          "press Details: Blue kite",
+          "press Close"
+        ]
+      }
+    }
+  ],
+  "total_milliseconds": 138
+}

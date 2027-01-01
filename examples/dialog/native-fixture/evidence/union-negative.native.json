@@ -1,0 +1,223 @@
+{
+  "schema": "uiproof.source-proof/1",
+  "status": "violated",
+  "strict": false,
+  "source": {
+    "commit": "1434b390d02076926ed691490f1ec812f67ba3dd",
+    "file": "examples/native-script-union-conformance/app.js",
+    "blob": "d6321021f1ed35386449b020db0315b761a16d48",
+    "sha256": "c99ed2f4c908741357b7c16116dd083c22112f3fbfcf3dc9801fdcc8dc4414c9",
+    "modules": []
+  },
+  "proof": {
+    "spec": "examples/native-script-union-conformance.mjs",
+    "spec_sha256": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+    "vendored_from": "573a158dcd41f9c18ed8a35689bc185e770d5712",
+    "spec_files_sha256": {
+      "bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+      "examples/native-script-union-conformance.mjs": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+      "explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555"
+    },
+    "primitives": "uiproof.primitives/19",
+    "engine": {
+      "name": "pure-Go native committed-source verifier",
+      "revision": "v0.1.0-uiproof.1",
+      "sha256": "56c2732f72bfbaf348b9c3124a885fd28067daffa98858cad40b3699836752c2"
+    },
+    "engine_sha256": {
+      "loaded:bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+      "loaded:examples/native-script-union-conformance.mjs": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+      "loaded:explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555",
+      "loaded:primitives.mjs": "87fd54b309215fe4c169400a6d2a4a2146fba3338d9a3b7d71209b8c0d84c05d",
+      "native-verifier": "56c2732f72bfbaf348b9c3124a885fd28067daffa98858cad40b3699836752c2"
+    },
+    "qualification_sha256": "39d28d728a951051d171292497c4ee19ad0610d5762eed541d9d34aaa299d900"
+  },
+  "boundaries": [
+    "Independent concrete cases execute complementary paths and actual empty/ordinary finally entries."
+  ],
+  "cases": [
+    {
+      "case": "First independent script",
+      "status": "holds",
+      "paths": 1,
+      "events": 0,
+      "states": 1,
+      "longest": 0,
+      "reached": {
+        "actual independent script": 1
+      },
+      "milliseconds": 11,
+      "cpu_milliseconds": 11
+    },
+    {
+      "case": "Second independent script",
+      "status": "violated",
+      "paths": 2,
+      "events": 0,
+      "states": 0,
+      "longest": 0,
+      "violation": {
+        "because": "wrong actual independent script",
+        "trace": []
+      },
+      "reached": {
+        "actual independent script": 2
+      },
+      "milliseconds": 9,
+      "cpu_milliseconds": 9
+    }
+  ],
+  "mutants": [
+    {
+      "name": "base",
+      "refused": true,
+      "by": {
+        "case": "First independent script",
+        "because": "wrong actual independent script",
+        "trace": []
+      }
+    }
+  ],
+  "unexecuted": [
+    "8: return \"never\";",
+    "37: default:",
+    "38: seen();",
+    "40: // lexical-switch trailing comment",
+    "46: default:",
+    "47: seen();",
+    "66: // lexical-for trailing comment",
+    "72: // lexical-for-of trailing comment",
+    "78: // lexical-for-in trailing comment",
+    "89: if (key) seen();",
+    "91: return 1;",
+    "95: if (key) seen();",
+    "97: return 1;",
+    "101: if (key) seen();",
+    "107: if (length) seen();",
+    "109: return 1;",
+    "115: case 0: result += \"zero\";",
+    "118: case 2: result += \"two\"; break;",
+    "119: case 3: result += \"three\"; break;",
+    "120: case 4: result += \"four\"; break;",
+    "121: case 5: result += \"five\"; break;",
+    "122: case value + 1: result += \"dynamic\"; break;",
+    "130: case 0: result += \"zero\";",
+    "131: case -0: result += \"duplicate\"; break;",
+    "133: case 200: result += \"two\"; break;",
+    "134: case 300: result += \"three\"; break;",
+    "135: case 400: result += \"four\"; break;",
+    "136: case 500: result += \"five\"; break;",
+    "143: case 0: result += \"zero\";",
+    "144: case -0: result += \"duplicate\"; break;",
+    "146: case 2: result += \"two\"; break;",
+    "147: case 3: result += \"three\"; break;",
+    "148: case 4: result += \"four\"; break;"
+  ],
+  "bound": {
+    "choose": {
+      "kind": "function",
+      "line": 1,
+      "sha256": "a02a74aceb54caf585df7b99473f79c9be8e6c4992beea0f65dd75feb8e4a5ac"
+    },
+    "denseSwitch": {
+      "kind": "function",
+      "line": 112,
+      "sha256": "e9950ccfcabc9a2faae3de6c0a4099c0721c35bde8ab338ecdaacf870f720de9"
+    },
+    "fiveSwitch": {
+      "kind": "function",
+      "line": 140,
+      "sha256": "615f3ef1f39d7f74bd5b20ed63b68f4ffc7ad8e1ea94638c8b37a94274f6970d"
+    },
+    "inDynamicEmpty": {
+      "kind": "function",
+      "line": 99,
+      "sha256": "f8de4f7419e740b783a229a7f2c837ef5746a0920d1d2e1ad42b7ce6e4520912"
+    },
+    "inDynamicNull": {
+      "kind": "function",
+      "line": 93,
+      "sha256": "b1a9bbfe5c5599f64eb0f699d84d516ebc8a21c03088dd59636380543008d534"
+    },
+    "inDynamicPattern": {
+      "kind": "function",
+      "line": 105,
+      "sha256": "96034bb4a6ee05b7011c8158e02a6f4d7b43dc5a654bc7d1abeb407a6512fb34"
+    },
+    "inNullLiteral": {
+      "kind": "function",
+      "line": 81,
+      "sha256": "a0aefad8999dfd90e6602345fe634463ac0ee2659952da971e13edf071fd4a07"
+    },
+    "inUndefinedLiteral": {
+      "kind": "function",
+      "line": 87,
+      "sha256": "b5b1da416194a59eab39ade1383f482fd49795da3f0a8eea9632e51795306eaa"
+    },
+    "lastIfSemicolon": {
+      "kind": "function",
+      "line": 57,
+      "sha256": "81bb9eeb66b166a24915568dcc5f7ca2cd33166a8c4636fc7005be99e1e378cc"
+    },
+    "lastLabeledLoop": {
+      "kind": "function",
+      "line": 51,
+      "sha256": "386d47baa340e70212e296018542f1e28088978d6daf30c8d8093537f3893e18"
+    },
+    "lastLexicalFor": {
+      "kind": "function",
+      "line": 62,
+      "sha256": "f93a70565c88466799b7a132cb922137505dd9c74eaa22ed1bc949aeada948d8"
+    },
+    "lastLexicalForIn": {
+      "kind": "function",
+      "line": 74,
+      "sha256": "57e46eae7f3e6ad0e9f5f906d68820559526c59a8bfb6a0cab82f82be74d876b"
+    },
+    "lastLexicalForOf": {
+      "kind": "function",
+      "line": 68,
+      "sha256": "2d08af6fe82fd102b287d1dcba1b915d29f539dc4625b6fe8006cbc93a32316c"
+    },
+    "lastLexicalSwitch": {
+      "kind": "function",
+      "line": 32,
+      "sha256": "69011da524847ff36043d703728595664d03107c489ed815c9879c45bf7433f8"
+    },
+    "lastPlainSwitch": {
+      "kind": "function",
+      "line": 42,
+      "sha256": "a0ea32f40dab61f1c8507ed66323806e831c5b365a46f7340e84085c81905927"
+    },
+    "normalClose": {
+      "kind": "function",
+      "line": 172,
+      "sha256": "b5cea9a64abdd8abc89eeb4beb7c919c253b288a0f44170816caa81311500809"
+    },
+    "normalJoin": {
+      "kind": "function",
+      "line": 19,
+      "sha256": "211898b91d13593119bce9ecbaca9fcb99e820bd896691c6c72d7af72b0f6304"
+    },
+    "sparseSwitch": {
+      "kind": "function",
+      "line": 127,
+      "sha256": "3ac88e4ab21fc2279cd7e4f2435699d58c9b40051f91e6cc1beb823d4dda554f"
+    },
+    "throwingClose": {
+      "kind": "function",
+      "line": 153,
+      "sha256": "f62394e9ea38ccc9c45390e2d2b6dd0afbd189dad62332e03336c5c8c4772a89"
+    },
+    "withFinally": {
+      "kind": "function",
+      "line": 11,
+      "sha256": "850d3cbb0f42c9435d80aaf0555cf11c5cdf5b79bcfdbb6c243fbed34f6b3746"
+    }
+  },
+  "native_observed": "violated",
+  "proof_milliseconds": 25,
+  "proof_cpu_milliseconds": 25,
+  "total_milliseconds": 84
+}

@@ -6,7 +6,7 @@ The explorer chooses the order of modelled presses, replies, failures, frames,
 and timers within explicit bounds. It does not start a browser, test DOM or
 application server.
 
-From the module root with Node.js 26:
+For the separate **producer reference and development checks**, from the module root with Node.js 26:
 
 ```sh
 node source/prove.mjs source/examples/dialog.mjs --tree . --out dialog-proof.json --mutants
@@ -27,8 +27,9 @@ unsupported primitives and assignments outside stated boundaries refuse.
 The checker is a bounded executable checker, not an unrestricted static
 JavaScript proof system.
 
-`explore.mjs` runs each order from a fresh modelled page. The application's own
-promises and callbacks run in Node. A spec defines the finite host, events,
+`explore.mjs` runs each order from a fresh modelled page. In the producer reference, the application's own
+promises and callbacks run in Node. The qualified native consumer executes
+the admitted committed-source obligations in its in-process Go runtime. A spec defines the finite host, events,
 observations, bounds and required situations; observations must be independent
 of the implementation's own guards. A violation includes a trace. Deliberate
 faults are edits declared in the spec, never edits to the source on disk.
@@ -49,17 +50,32 @@ from the module root, with a previously absent output directory:
 node source/vendor.mjs /absolute/path/to/new-kit examples/dialog.mjs
 ```
 
-A consumer runs the copied checker on its own source with its matching
-specification. The checker refuses a modified vendor copy. The public dialog
-spec addresses `examples/dialog/app.js` in the selected example source tree;
+This vendor command is a producer/review-time operation; it is not a
+consumer runtime dependency. It produces the exact source proof import closure
+and `VENDORED.json`. The public dialog spec addresses `examples/dialog/app.js`;
 a different application needs its own accurate specification and paths.
 
-The generic `source/build.mjs` entry point supports an application that embeds
-the proved JavaScript in a Go binary. It requires a committed source tree,
-matching spec(s), already available build dependencies and an explicit new
-output directory. It checks proofs and required negative controls before
-attempting compilation of the same commit. This entry point is not a required
-step of the standalone dialog example.
+Commit the application source, reviewed kit and an enrollment pin that names
+the exact vendored manifest digest, UIProof producer commit, qualification
+identity, specification, scenario names and required fault names. Review and
+verify the exact pin digest independently. See the
+[qualified public example pin and source](../examples/dialog/native-fixture/README.md)
+for an actual committed fixture.
+
+The **consumer** runs the released native `uiproof-source` checker, with exact
+Git commit and reviewed pin digest, not the copied Node CLI. The
+[README native quickstart](../README.md#quickstart-prove-a-real-details-dialog-with-the-native-checker)
+contains a complete binary/fixture verification example. The native checker
+refuses mismatching source/specification identities and unsupported
+obligations; it does not fall back to Node or a browser. A trusted consumer
+gate also verifies the selected native executable and qualification manifest
+and restricts the execution environment to the intended inputs and outputs.
+
+The generic `source/build.mjs` is an older separate producer/reference entry
+point for an application that embeds proved JavaScript in a Go binary.
+It requires Node, a committed source tree, matching spec(s), already
+available build dependencies and a new output directory. It is not required
+by the native checker and is not the native consumer CI entry point.
 
 ## What stays with browser tests
 

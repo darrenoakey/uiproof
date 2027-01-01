@@ -1,0 +1,12 @@
+{
+  "commit": "573a158dcd41f9c18ed8a35689bc185e770d5712",
+  "files": {
+    "bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+    "examples/dialog.mjs": "595a4d6a41e883e68815585b1a50fe31c71b5685e870bd7954a0e183d6f647be",
+    "examples/native-script-union-conformance.mjs": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+    "explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555",
+    "primitives.mjs": "87fd54b309215fe4c169400a6d2a4a2146fba3338d9a3b7d71209b8c0d84c05d",
+    "prove.mjs": "d10d6c07f348c3a8e5d3321b8e1d1ae1a003f1181042ee3a543ea12cc4a1e968",
+    "vendor.mjs": "98dd8933064d6bde190e7573ba1c2663259e8a968e9d4c07171849d337edf2a9"
+  }
+}

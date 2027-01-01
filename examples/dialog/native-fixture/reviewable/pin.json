@@ -1,0 +1,51 @@
+{
+  "uiproof_commit": "573a158dcd41f9c18ed8a35689bc185e770d5712",
+  "kit": "source",
+  "vendored_sha256": "0d477f7cd76b4f4278ed9b631a4feefacc5ad8daf2b6f78ccda273373e766e99",
+  "native_qualification_sha256": "39d28d728a951051d171292497c4ee19ad0610d5762eed541d9d34aaa299d900",
+  "proofs": {
+    "dialog": {
+      "spec": "examples/dialog.mjs",
+      "file": "examples/dialog/app.js",
+      "scenarios": [
+        "Details buttons open their own content"
+      ],
+      "faults": [
+        "missing-button",
+        "wrong-title",
+        "field-outside-dialog",
+        "field-hidden",
+        "wrong-size",
+        "not-opened",
+        "does-not-close"
+      ]
+    },
+    "union": {
+      "spec": "examples/native-script-union-conformance.mjs",
+      "file": "examples/native-script-union-conformance/app.js",
+      "scenarios": [
+        "First independent script",
+        "Second independent script"
+      ],
+      "faults": [
+        "base"
+      ],
+      "native_partition": {
+        "review_sha256": "ee6d11841572e364ef01ee2b8724c2b5f641097f1ed6d025a3b79df5077f711d",
+        "source": {
+          "file": "examples/native-script-union-conformance/app.js",
+          "blob": "5b0dcb96fed0decfcef09e37cec4513d351204d2",
+          "sha256": "92a2db47d82a9428c540213d53f6554346d83a6fa9f2c91d93a6b6451f824218"
+        },
+        "modules": [],
+        "spec_files_sha256": {
+          "bind.mjs": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+          "examples/native-script-union-conformance.mjs": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+          "explore.mjs": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555"
+        },
+        "primitives": "uiproof.primitives/19",
+        "prepare_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  }
+}
