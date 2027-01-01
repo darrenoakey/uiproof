@@ -170,10 +170,25 @@ Applications must independently verify their actual executable and
 qualification identity before admitting a signed gate result. The engine
 dependency is pinned without a local replacement:
 [UIProof QuickJS v0.1.0-uiproof.1](https://github.com/darrenoakey/uiproof-quickjs/tree/v0.1.0-uiproof.1).
-The current next development source pins the candidate engine v0.1.0-uiproof.2
+The newer qualified
+[v0.1.0-native.3.1 edition](https://github.com/darrenoakey/uiproof/releases/tag/v0.1.0-native.3.1)
+uses the published [engine v0.1.0-uiproof.2](https://github.com/darrenoakey/uiproof-quickjs/tree/v0.1.0-uiproof.2)
 for exact directive-span coverage and multiline excerpt producer coverage.
-It is not a qualified checker release; the historical .2 quickstart above
-continues to refer only to its exact published artifact.
+The .3.1 edition corrects the .3 artifact manifest metadata; its tested
+source, qualification and binaries are unchanged. The newer qualified
+[v0.1.0-native.4 edition](https://github.com/darrenoakey/uiproof/releases/tag/v0.1.0-native.4)
+adds bounded option disabledness and field placeholder reflection in
+primitive contract /20, with separately verified native qualification.
+
+For a new application, choose a qualified edition from the
+[release list](https://github.com/darrenoakey/uiproof/releases), verify its
+reviewed artifact manifest and executable digests, and enroll a separately
+reviewed proof pin matching that edition's semantic qualification. Do not
+reuse the older demonstration pin with a newer binary, or derive an
+expected pin digest from the candidate under test. The historical .2
+quickstart above intentionally keeps its exact, independently qualified
+fixture and artifact; its commands and expected receipt are not a moving
+version example.
 
 ## Producer-only Details dialog reference
 
