@@ -16,10 +16,35 @@ Two complementary paths are included:
   a pinned GoProof checker, explore Given/When/Then scenarios over shared
   transition code, and compile the example only if the checks succeed.
 
-## Try the Details dialog
+## Native source checker (qualification candidate)
 
-Requires Node.js 26 and Git (the working-tree example does not start a browser
-or need GoProof).
+The native verifier executes actual reviewed source proof modules and the
+application's committed JavaScript in an in-process pure-Go ECMAScript
+engine. Consumers need Go 1.27 (for source builds) and Git, or a reviewed
+native binary; no Node, Deno, Bun, Playwright or browser executable is used.
+This qualification candidate deliberately reports development evidence rather
+than a signed passing verdict until its independent release gate is complete.
+
+A normal committed application proof pin can be checked with:
+
+```sh
+go build ./cmd/uiproof-source
+./uiproof-source --repo /path/to/application --commit <full-commit> \
+  --pin tools/ci/uiproof.pin.json --pin-sha256 <verified-pin-sha256> \
+  --proof <enrolled-proof-name> --out new-receipt.json --mutants
+```
+
+The candidate engine's normal module is pinned without a local replacement:
+[UIProof QuickJS v0.1.0-uiproof.1](https://github.com/darrenoakey/uiproof-quickjs/tree/v0.1.0-uiproof.1).
+The exact public module checksum was independently verified using the normal
+Go module proxy and checksum database. This is a development dependency, not
+a passing-verifier release.
+
+## Producer-only Details dialog reference
+
+The following original working-tree example is the separate UIProof producer
+reference; it requires Node.js 26 and Git and does not start a browser or need
+GoProof. This is not a consumer checker dependency.
 
 ```sh
 git clone https://github.com/darrenoakey/uiproof.git
@@ -92,6 +117,17 @@ possible event interleavings. Keep real browser tests where those behaviours
 matter. The compiler, checker, explorer, primitive contracts and wording of
 the claims are part of the trusted boundary. There is no measured general
 speedup claim or promise of full verification parity.
+
+## Native source checker scope
+
+The native Go committed-source development checker currently consumes an
+exact externally pinned Git commit and proof pin. Its source execution,
+coverage and named-fault evidence is **development evidence, not a signed
+verdict**. Its CLI does not yet implement the producer's optional
+`--findings` or direct `--tree` invocation. Those remain explicit unsupported
+native options rather than a claim of complete command-line parity; the
+separate producer reference still supports them. The consumer never
+invokes that producer, Node, Playwright or a browser as a fallback.
 
 ## Development
 
