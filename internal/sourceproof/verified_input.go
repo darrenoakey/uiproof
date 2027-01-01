@@ -21,12 +21,14 @@ type pinRecord struct {
 	Proofs                    map[string]pinProof `json:"proofs"`
 }
 type pinProof struct {
-	Spec        string    `json:"spec"`
-	File        string    `json:"file"`
-	Scenarios   []string  `json:"scenarios"`
-	Faults      []string  `json:"faults"`
-	LocalSHA256 string    `json:"local_spec_sha256,omitempty"`
-	Clock       *ClockPin `json:"clock,omitempty"`
+	Spec            string              `json:"spec"`
+	File            string              `json:"file"`
+	Scenarios       []string            `json:"scenarios"`
+	Faults          []string            `json:"faults"`
+	LocalSHA256     string              `json:"local_spec_sha256,omitempty"`
+	Clock           *ClockPin           `json:"clock,omitempty"`
+	Strict          bool                `json:"strict,omitempty"`
+	NativePartition *PartitionReviewPin `json:"native_partition,omitempty"`
 }
 
 // ClockPin is a deterministic source-proof boundary admitted only from the

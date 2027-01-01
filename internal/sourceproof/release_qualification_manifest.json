@@ -1,0 +1,34 @@
+{
+  "build_mode": "CGO_ENABLED=0, -trimpath, -buildvcs=false, pinned modules without replacement",
+  "consumer_runtime": "Go in-process ECMAScript and exact local Git; no external JS runtime/browser/network fallback",
+  "engine_commit": "5e0d29b9ad13accb79af205d87257aeb1fb53647",
+  "engine_module": "github.com/darrenoakey/uiproof-quickjs",
+  "engine_module_sum": "h1:ckaApKIWDtkeK5ceBlKKLMTEB/ZpAMn4g9bB/ErogZY=",
+  "engine_tree": "aae93320a7012cee96e8285e6ded82630cacd332",
+  "engine_version": "v0.1.0-uiproof.1",
+  "go_toolchain": "go1.27.0",
+  "native_evidence_sha256": "73e950fe4d99ede0e6074b2e9b522b6afd22f8b498d7db6a4e12bfe24b09cbce",
+  "producer_evidence_sha256": "6e56a68203f4594300be225f22274b6cc1b004aeeeebece422ba1c8f4899eb7a",
+  "public_fixture_evidence": {
+    "producer-buffer.json": "abd11dc4f39bd13775375b90c23b8818c6efeb2f60ec9f5e8dbe9671fd4b0f96",
+    "producer-clock.json": "5bbcde45941813a330edbdf6b336d8d79c7b77b6e8681c9c8c4d6919308f9453",
+    "producer-coverage-concise.json": "8a27ba95bdff03165abf6a1b279c02ad852eb7076ac149ac78602568b1e85471",
+    "producer-dialog.json": "aea17c8b0d76c3a5d7758c72a91ef3c99bc945e5f8b7c7cf5916c24a9f962b8e",
+    "producer-module-coverage.json": "e7cb16d837fbc7616abf6a1c521e369bcb788bd3f522a981d0fc1e83bd226c14",
+    "producer-script-union-iterator-fixed.json": "a32c90143f8b275d2a39d5d49e8c6141a0fab653728126fcae30c00483fa7c38",
+    "producer-storage-mutations.json": "ea7f600c000ece3ece27ef9357c8816c408b4e0d5f32feaca932a23410b1cda2",
+    "producer-storage.json": "2a7fa9a11a3e68d740ebcabf6ce00dfea420a308a1de32f26027fefc0c797bb6"
+  },
+  "public_native_tests": 37,
+  "public_producer_profile": "Node v24.24.0 V8 precise coverage; x64 pointer compression disabled, 32-bit Smis, switch table min6/spread3",
+  "public_producer_tests": 29,
+  "schema": "uiproof.native-qualification/1",
+  "scope": "committed-source-only",
+  "semantic_source_normalization": "Exact disabled reviewed executable source tree; only embedded qualification manifest and its compile-time digest differ in enabled build.",
+  "semantic_source_tree": "3f96ea58c349a84643e21092d56fdd14b801c8c5",
+  "status": "Public committed-source semantic qualification evidence; separate signed consumer artifact identity and independently reviewed exact enrolled proof pin required.",
+  "unsupported_native_cli_modes": [
+    "--findings",
+    "--tree"
+  ]
+}

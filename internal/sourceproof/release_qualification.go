@@ -1,6 +1,8 @@
 package sourceproof
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"runtime/debug"
 )
@@ -9,7 +11,37 @@ import (
 // signed release may replace this exact source constant, with the digest of
 // the actual complete producer qualification manifest. There is no CLI or
 // environment switch to enable certification.
-const releaseQualificationSHA256 = ""
+const releaseQualificationSHA256 = "6d8ee684607f2bdcf430827b34625f77645e56b86cc699b9b751b5df89aa6cf7"
+
+//go:embed release_qualification_manifest.json
+var embeddedReleaseQualification []byte
+
+type qualificationManifest struct {
+	Schema              string `json:"schema"`
+	Scope               string `json:"scope"`
+	SemanticSourceTree  string `json:"semantic_source_tree"`
+	EngineModule        string `json:"engine_module"`
+	EngineVersion       string `json:"engine_version"`
+	EngineModuleSHA     string `json:"engine_module_sum"`
+	ProducerTests       int    `json:"public_producer_tests"`
+	NativeTests         int    `json:"public_native_tests"`
+	ProducerEvidenceSHA string `json:"producer_evidence_sha256"`
+	NativeEvidenceSHA   string `json:"native_evidence_sha256"`
+}
+
+func verifyQualificationManifest(body []byte, digest string) error {
+	if !sha256ID.MatchString(digest) || SHA256(body) != digest {
+		return fmt.Errorf("qualification manifest digest differs")
+	}
+	var m qualificationManifest
+	if err := json.Unmarshal(body, &m); err != nil {
+		return err
+	}
+	if m.Schema != "uiproof.native-qualification/1" || m.Scope != "committed-source-only" || !objectID.MatchString(m.SemanticSourceTree) || m.EngineModule != "github.com/darrenoakey/uiproof-quickjs" || m.EngineVersion != exactReleaseDependencies[m.EngineModule][0] || m.EngineModuleSHA != exactReleaseDependencies[m.EngineModule][1] || m.ProducerTests <= 0 || m.NativeTests <= 0 || !sha256ID.MatchString(m.ProducerEvidenceSHA) || !sha256ID.MatchString(m.NativeEvidenceSHA) {
+		return fmt.Errorf("qualification manifest identity incomplete")
+	}
+	return nil
+}
 
 var exactReleaseDependencies = map[string][2]string{
 	"github.com/darrenoakey/uiproof-quickjs": {"v0.1.0-uiproof.1", "h1:ckaApKIWDtkeK5ceBlKKLMTEB/ZpAMn4g9bB/ErogZY="},
@@ -18,7 +50,7 @@ var exactReleaseDependencies = map[string][2]string{
 }
 
 func qualifiedNativeBuild() bool {
-	if !sha256ID.MatchString(releaseQualificationSHA256) {
+	if verifyQualificationManifest(embeddedReleaseQualification, releaseQualificationSHA256) != nil {
 		return false
 	}
 	info, ok := debug.ReadBuildInfo()
@@ -32,7 +64,7 @@ func qualifiedCommittedProof(p *CommittedProof, opts CampaignOptions) bool {
 	return qualifiedNativeBuild() && qualifiedEnrollment(p, opts, releaseQualificationSHA256)
 }
 func qualifiedEnrollment(p *CommittedProof, opts CampaignOptions, digest string) bool {
-	return p != nil && sha256ID.MatchString(digest) && p.pin.NativeQualificationSHA256 == digest && opts.DevelopmentPartition == "" && !opts.Brief && (len(p.entry.Faults) == 0 || opts.Mutants)
+	return p != nil && sha256ID.MatchString(digest) && p.pin.NativeQualificationSHA256 == digest && opts.DevelopmentPartition == "" && !opts.Brief && opts.Strict == p.entry.Strict && (len(p.entry.Faults) == 0 || opts.Mutants)
 }
 func verifyReleaseBuildInfo(info *debug.BuildInfo) error {
 	if info == nil || info.GoVersion != "go1.27.0" || info.Path != "github.com/darrenoakey/uiproof/cmd/uiproof-source" || info.Main.Path != "github.com/darrenoakey/uiproof" || info.Main.Replace != nil {

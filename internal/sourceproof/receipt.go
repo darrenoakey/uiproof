@@ -36,15 +36,17 @@ type EngineIdentity struct {
 // ReceiptProof retains the same proof-kit relative paths and digests used in
 // the consumer pin. Engine identifies the replacement native checker.
 type ReceiptProof struct {
-	Spec                string            `json:"spec"`
-	SpecSHA256          string            `json:"spec_sha256"`
-	Vendor              string            `json:"vendored_from,omitempty"`
-	SpecFiles           map[string]string `json:"spec_files_sha256"`
-	Primitives          string            `json:"primitives"`
-	Engine              EngineIdentity    `json:"engine"`
-	EngineFiles         map[string]string `json:"engine_sha256"`
-	QualificationSHA256 string            `json:"qualification_sha256,omitempty"`
-	Clock               *ClockPin         `json:"clock,omitempty"`
+	Spec                   string            `json:"spec"`
+	SpecSHA256             string            `json:"spec_sha256"`
+	Vendor                 string            `json:"vendored_from,omitempty"`
+	SpecFiles              map[string]string `json:"spec_files_sha256"`
+	Primitives             string            `json:"primitives"`
+	Engine                 EngineIdentity    `json:"engine"`
+	EngineFiles            map[string]string `json:"engine_sha256"`
+	PartitionReviewSHA256  string            `json:"partition_review_sha256,omitempty"`
+	PartitionSectionSHA256 map[string]string `json:"partition_section_sha256,omitempty"`
+	QualificationSHA256    string            `json:"qualification_sha256,omitempty"`
+	Clock                  *ClockPin         `json:"clock,omitempty"`
 }
 
 type CaseReceipt struct {
@@ -86,7 +88,7 @@ type Receipt struct {
 	Cases                   []CaseReceipt           `json:"cases"`
 	Mutants                 []MutantReceipt         `json:"mutants,omitempty"`
 	InputSHA256             string                  `json:"input_sha256,omitempty"`
-	Inputs                  any                     `json:"inputs,omitempty"`
+	Inputs                  json.RawMessage         `json:"inputs,omitempty"`
 	Findings                any                     `json:"findings,omitempty"`
 	Unexecuted              []string                `json:"unexecuted"`
 	Bound                   map[string]BoundReceipt `json:"bound"`
@@ -104,9 +106,10 @@ type Receipt struct {
 // Enrollment comes from the loaded proof specification, not the receipt.
 // The consumer gate must independently compare it with the signed pin.
 type Enrollment struct {
-	QualificationSHA256 string
-	Cases               []string
-	Mutants             []string // nil for an explicit non-mutant invocation
+	QualificationSHA256   string
+	PartitionReviewSHA256 string
+	Cases                 []string
+	Mutants               []string // nil for an explicit non-mutant invocation
 }
 
 // Decide rejects missing/duplicate cases, missing mutant results, incomplete
@@ -120,6 +123,22 @@ func (r Receipt) Decide(expected Enrollment) (string, error) {
 	if expected.QualificationSHA256 != "" && (!sha256ID.MatchString(expected.QualificationSHA256) || r.Proof.QualificationSHA256 != expected.QualificationSHA256) {
 		return "no verdict", fmt.Errorf("qualified receipt manifest identity differs")
 	}
+	if expected.PartitionReviewSHA256 != "" {
+		if !sha256ID.MatchString(expected.PartitionReviewSHA256) || r.Proof.PartitionReviewSHA256 != expected.PartitionReviewSHA256 || len(r.Proof.PartitionSectionSHA256) != len(expected.Mutants)+1 {
+			return "no verdict", fmt.Errorf("qualified partition receipt identity differs")
+		}
+		if !sha256ID.MatchString(r.Proof.PartitionSectionSHA256["base"]) {
+			return "no verdict", fmt.Errorf("qualified base section digest missing")
+		}
+		for _, fault := range expected.Mutants {
+			if !sha256ID.MatchString(r.Proof.PartitionSectionSHA256["fault:"+fault]) {
+				return "no verdict", fmt.Errorf("qualified fault section digest missing")
+			}
+		}
+	} else if r.Proof.PartitionReviewSHA256 != "" || len(r.Proof.PartitionSectionSHA256) != 0 {
+		return "no verdict", fmt.Errorf("unadmitted partition receipt")
+	}
+
 	if _, err := r.Proof.Clock.validated(); err != nil {
 		return "no verdict", err
 	}
@@ -152,7 +171,7 @@ func (r Receipt) Decide(expected Enrollment) (string, error) {
 	good := true
 	for _, c := range r.Cases {
 		names = append(names, c.Case)
-		if c.Paths <= 0 || c.Reached == nil {
+		if c.Paths < 0 || c.Reached == nil || (c.Status == "holds" && c.Paths == 0) {
 			return "no verdict", fmt.Errorf("case %q has no execution receipt", c.Case)
 		}
 		switch {

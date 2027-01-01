@@ -28,6 +28,24 @@ type DeveloperPartitionOptions struct {
 // their files and cleanup. It never consumes pre-existing or caller-supplied
 // section receipts. No section or aggregate may produce a passing verdict.
 func RunDevelopmentPartitionedProofFile(ctx context.Context, p *CommittedProof, opts CampaignOptions, dev DeveloperPartitionOptions, out string, stderr io.Writer) (CampaignEvidence, error) {
+	return runOwnedPartitionedProofFile(ctx, p, opts, dev, out, stderr, nil)
+}
+
+// RunQualifiedPartitionedProofFile is deliberately inactive for development
+// binaries. Only the independently verified signed gate can supply the
+// actual reviewed partition identity and exact qualified release.
+func RunQualifiedPartitionedProofFile(ctx context.Context, p *CommittedProof, opts CampaignOptions, dev DeveloperPartitionOptions, reviewSHA, out string, stderr io.Writer) (CampaignEvidence, error) {
+	if !qualifiedCommittedProof(p, opts) {
+		return CampaignEvidence{}, ErrNativeUnqualified
+	}
+	review, err := p.partitionReview(reviewSHA)
+	if err != nil {
+		return CampaignEvidence{}, err
+	}
+	return runOwnedPartitionedProofFile(ctx, p, opts, dev, out, stderr, review)
+}
+
+func runOwnedPartitionedProofFile(ctx context.Context, p *CommittedProof, opts CampaignOptions, dev DeveloperPartitionOptions, out string, stderr io.Writer, qualified *PartitionReviewPin) (CampaignEvidence, error) {
 	if p == nil || !opts.Mutants || opts.DevelopmentPartition != "" || dev.Workers < 1 || dev.Workers > 8 {
 		return CampaignEvidence{}, fmt.Errorf("invalid developer parallel options")
 	}
@@ -92,6 +110,10 @@ func RunDevelopmentPartitionedProofFile(ctx context.Context, p *CommittedProof, 
 	}
 	actualCases, caseErr := session.host.spec.Get("cases")
 	actualFaults, faultErr := session.host.spec.Get("mutants")
+	if err = errors.Join(caseErr, faultErr); err != nil {
+		session.close()
+		return finish(err)
+	}
 	caseNames, caseNamesErr := objectNames(actualCases)
 	faultNames, faultNamesErr := objectNames(actualFaults)
 	session.close()
@@ -107,6 +129,7 @@ func RunDevelopmentPartitionedProofFile(ctx context.Context, p *CommittedProof, 
 	}
 	type section struct {
 		receipt Receipt
+		digest  string
 		err     error
 	}
 	sections := make([]section, len(labels))
@@ -155,6 +178,7 @@ func RunDevelopmentPartitionedProofFile(ctx context.Context, p *CommittedProof, 
 					cancel()
 					continue
 				}
+				sections[index].digest = SHA256(body)
 				if err := json.Unmarshal(body, &sections[index].receipt); err != nil {
 					sections[index].err = err
 					cancel()
@@ -209,6 +233,31 @@ func RunDevelopmentPartitionedProofFile(ctx context.Context, p *CommittedProof, 
 		}
 	}
 	evidence = CampaignEvidence{Cases: result.Cases, Mutants: result.Mutants, Bound: result.Bound, Unexecuted: result.Unexecuted, Modules: result.Source.Modules, Boundaries: result.Boundaries, SpecFiles: result.Proof.SpecFiles, Primitives: result.Proof.Primitives, Observed: result.Observed, CoverageIncomplete: true, RawCatalogIncomplete: result.RawCatalogIncomplete, ProofMilliseconds: result.ProofMilliseconds, ProofCPUMilliseconds: result.ProofCPUMilliseconds}
+	if qualified != nil {
+		if !qualifiedCommittedProof(p, opts) {
+			return finish(ErrNativeUnqualified)
+		}
+		if err = qualified.matchesReceipt(result); err != nil {
+			return finish(err)
+		}
+		if result.Problem != ErrNativeUnqualified.Error() {
+			return finish(fmt.Errorf("unexpected developer section guard"))
+		}
+		result.Problem = ""
+		result.DevelopmentPartition = ""
+		result.CoverageIncomplete = false
+		result.Proof.QualificationSHA256 = releaseQualificationSHA256
+		result.Proof.PartitionReviewSHA256 = qualified.ReviewSHA256
+		result.Proof.PartitionSectionSHA256 = map[string]string{}
+		for i, section := range sections {
+			result.Proof.PartitionSectionSHA256[labels[i]] = section.digest
+		}
+		result.TotalMilliseconds = time.Since(started).Milliseconds()
+		status, err := writer.Finish(result, Enrollment{Cases: caseNames, Mutants: faultNames, QualificationSHA256: releaseQualificationSHA256, PartitionReviewSHA256: qualified.ReviewSHA256})
+		evidence.Observed = status
+		evidence.CoverageIncomplete = err != nil
+		return evidence, err
+	}
 	fmt.Fprintf(stderr, "native exact developer sections: %d, no signed verdict\n", len(receipts))
 	return finish(nil)
 }
@@ -225,7 +274,7 @@ func combineDeveloperPartitions(initial Receipt, sections []Receipt, cases, faul
 	good := true
 	for i, c := range base.Cases {
 		names[i] = c.Case
-		if c.Paths <= 0 || c.Reached == nil || (c.Status == "holds") != (c.Violation == nil) || (c.Status != "holds" && c.Status != "violated") || (c.Violation != nil && (c.Violation.Because == "" || c.Violation.Trace == nil)) {
+		if c.Paths < 0 || (c.Status == "holds" && c.Paths == 0) || c.Reached == nil || (c.Status == "holds") != (c.Violation == nil) || (c.Status != "holds" && c.Status != "violated") || (c.Violation != nil && (c.Violation.Because == "" || c.Violation.Trace == nil)) {
 			return Receipt{}, fmt.Errorf("developer base case evidence incomplete")
 		}
 		good = good && c.Status == "holds"

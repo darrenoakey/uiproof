@@ -1,5 +1,5 @@
-// Command uiproof-source runs the native source-verification development
-// checker against an immutable committed proof pin. It never invokes Node,
+// Command uiproof-source runs the native committed-source verifier
+// against an immutable committed proof pin. It never invokes Node,
 // Playwright or a browser, and does not publish an unqualified proof.
 package main
 
@@ -26,7 +26,8 @@ func run(ctx context.Context, args []string) int {
 	var repo, commit, pin, pinSHA, proof, out, inputFile, inputSHA string
 	var strict, brief, mutants bool
 	var partition string
-	var parallelWorkers int
+	var parallelWorkers, qualifiedWorkers int
+	var partitionReviewSHA string
 	var deadline time.Duration
 	fs.StringVar(&repo, "repo", "", "Git repository holding the exact tested commit")
 	fs.StringVar(&commit, "commit", "", "full tested commit id")
@@ -41,6 +42,8 @@ func run(ctx context.Context, args []string) int {
 	fs.BoolVar(&mutants, "mutants", false, "execute all enrolled named faults")
 	fs.StringVar(&partition, "development-partition", "", "developer-only: base or one exact named fault")
 	fs.IntVar(&parallelWorkers, "development-parallel-workers", 0, "developer-only exact owned parallel partition workers, never a verdict")
+	fs.IntVar(&qualifiedWorkers, "parallel-workers", 0, "qualified reviewed partition workers (inactive in developer builds)")
+	fs.StringVar(&partitionReviewSHA, "partition-review-sha256", "", "externally verified exact independent partition review digest")
 	fs.DurationVar(&deadline, "deadline", 120*time.Second, "whole invocation deadline")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -68,7 +71,13 @@ func run(ctx context.Context, args []string) int {
 	}
 	opts := sourceproof.CampaignOptions{Strict: strict, Brief: brief, Mutants: mutants, Input: input, DevelopmentPartition: partition}
 	var evidence sourceproof.CampaignEvidence
-	if parallelWorkers != 0 {
+	if qualifiedWorkers != 0 || partitionReviewSHA != "" {
+		if qualifiedWorkers <= 0 || parallelWorkers != 0 || partitionReviewSHA == "" {
+			fmt.Fprintln(os.Stderr, "no verdict: qualified partition options incomplete")
+			return 2
+		}
+		evidence, err = sourceproof.RunQualifiedPartitionedProofFile(ctx, p, opts, sourceproof.DeveloperPartitionOptions{PinPath: pin, InputFile: inputFile, InputSHA256: inputSHA, Workers: qualifiedWorkers}, partitionReviewSHA, out, os.Stderr)
+	} else if parallelWorkers != 0 {
 		evidence, err = sourceproof.RunDevelopmentPartitionedProofFile(ctx, p, opts, sourceproof.DeveloperPartitionOptions{PinPath: pin, InputFile: inputFile, InputSHA256: inputSHA, Workers: parallelWorkers}, out, os.Stderr)
 	} else {
 		evidence, err = sourceproof.RunCommittedProofFile(ctx, p, opts, out, os.Stderr)

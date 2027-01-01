@@ -16,19 +16,22 @@ Two complementary paths are included:
   a pinned GoProof checker, explore Given/When/Then scenarios over shared
   transition code, and compile the example only if the checks succeed.
 
-## Native source checker (qualification candidate)
+## Native committed-source checker
 
 The native verifier executes actual reviewed source proof modules and the
 application's committed JavaScript in an in-process pure-Go ECMAScript
 engine. Consumers need Go 1.27 (for source builds) and Git, or a reviewed
 native binary; no Node, Deno, Bun, Playwright or browser executable is used.
-This qualification candidate deliberately reports development evidence rather
-than a signed passing verdict until its independent release gate is complete.
+Qualified committed-source releases embed an independently reviewed semantic
+qualification manifest and require the exact matching externally verified
+proof pin. Developer builds and developer partition modes remain explicitly
+no verdict. Applications must independently verify the actual native binary
+and its qualification identity before admitting a signed gate result.
 
 A normal committed application proof pin can be checked with:
 
 ```sh
-go build ./cmd/uiproof-source
+CGO_ENABLED=0 go build -trimpath ./cmd/uiproof-source
 ./uiproof-source --repo /path/to/application --commit <full-commit> \
   --pin tools/ci/uiproof.pin.json --pin-sha256 <verified-pin-sha256> \
   --proof <enrolled-proof-name> --out new-receipt.json --mutants
@@ -120,10 +123,11 @@ speedup claim or promise of full verification parity.
 
 ## Native source checker scope
 
-The native Go committed-source development checker currently consumes an
-exact externally pinned Git commit and proof pin. Its source execution,
-coverage and named-fault evidence is **development evidence, not a signed
-verdict**. Its CLI does not yet implement the producer's optional
+The native Go committed-source checker consumes an exact externally pinned
+Git commit and proof pin. Qualified releases certify only the admitted
+committed-source obligations under their verified manifest; unqualified
+development evidence, refused operations and incomplete coverage never
+become a verdict. Its CLI does not yet implement the producer's optional
 `--findings` or direct `--tree` invocation. Those remain explicit unsupported
 native options rather than a claim of complete command-line parity; the
 separate producer reference still supports them. The consumer never
