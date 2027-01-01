@@ -301,6 +301,19 @@ export const cases = {
     a.value = "recent";
     return [before, chosen, a.value];
   },
+  "input and textarea placeholder reflect their own attributes independently of value"(document, root) {
+    root.innerHTML = '<input value="typed"><textarea placeholder="initial">note</textarea>';
+    const [input, area] = [...root.children];
+    const initial = [input.placeholder,input.getAttribute("placeholder"),input.value,area.placeholder,area.getAttribute("placeholder"),area.value];
+    input.placeholder = "Filter models by name or provider"; area.placeholder = "Line one\nLine two";
+    const set = [input.placeholder,input.getAttribute("placeholder"),input.matches("[placeholder]"),input.value,area.placeholder,area.getAttribute("placeholder"),area.value];
+    input.setAttribute("placeholder","literal attribute"); area.removeAttribute("placeholder");
+    const attr = [input.placeholder,input.value,area.placeholder,area.hasAttribute("placeholder"),area.value];
+    input.placeholder = ""; area.placeholder = "again";
+    const empty = [input.placeholder,input.getAttribute("placeholder"),input.hasAttribute("placeholder"),area.placeholder,area.getAttribute("placeholder")];
+    input.removeAttribute("placeholder");
+    return [initial,set,attr,empty,[input.placeholder,input.getAttribute("placeholder"),input.hasAttribute("placeholder"),input.value]];
+  },
   "an option made from a label and a value has both"(document, root, AbortController, MutationObserver, Option) {
     const a = new Option("  Two  words ", "v"), b = new Option("None", ""), c = document.createElement("option");
     c.textContent = " Own  text ";
@@ -321,6 +334,35 @@ export const cases = {
     const replacement = [dynamic.value, dynamic.getAttribute("value"), select.value, select.querySelector("option:checked") === dynamic, nextModel.value, list.querySelector("option") === nextModel];
     dynamic.value = "changed-tier"; nextModel.value = "changed-model";
     return [initial, reflected, without, textChanged, replacement, select.value, select.querySelector("option:checked") === dynamic, nextModel.getAttribute("value")];
+  },
+  "an option reflects its own disabled attribute without changing its selected choice"(document, root, AbortController, MutationObserver, Option) {
+    const detached = new Option("Detached", "d");
+    const initial = [detached.disabled, detached.getAttribute("disabled"), detached.hasAttribute("disabled")];
+    detached.setAttribute("disabled", "false");
+    const attribute = [detached.disabled, detached.getAttribute("disabled"), detached.matches("[disabled]")];
+    detached.disabled = true;
+    const property = [detached.disabled, detached.getAttribute("disabled")];
+    detached.disabled = false;
+    const clear = [detached.disabled, detached.hasAttribute("disabled"), detached.getAttribute("disabled")];
+    root.innerHTML = '<select><option disabled="blocked" value="a">A</option><option value="b">B</option><option value="c">C</option></select>';
+    const select = root.firstElementChild, [a,b,c] = [...select.options];
+    const parsed = [a.disabled, a.getAttribute("disabled"), b.disabled, select.value, select.querySelector("option:checked") === b];
+    b.disabled = true;
+    const retained = [b.disabled, select.value, select.querySelector("option:checked") === b];
+    select.value = "a";
+    const explicit = [select.value, select.querySelector("option:checked") === a];
+    a.removeAttribute("disabled"); b.disabled = false;
+    const reenabled = [a.disabled, b.disabled, c.disabled, select.value, select.querySelector("option:checked") === a];
+    a.remove(); const fallback = [select.value, select.querySelector("option:checked") === b];
+    select.innerHTML = '<option disabled value="x">X</option><option disabled value="y">Y</option>';
+    const [x,y] = [...select.options];
+    const allDisabled = [x.disabled, y.disabled, select.value, select.querySelector("option:checked")];
+    y.disabled = false;
+    const noChoiceReenabled = [y.disabled, select.value, select.querySelector("option:checked") === y];
+    select.innerHTML = '<option disabled selected value="x">X</option><option value="y">Y</option>';
+    const [selected,other] = [...select.options];
+    const disabledSelected = [selected.disabled, other.disabled, select.value, select.querySelector("option:checked") === selected];
+    return [initial, attribute, property, clear, parsed, retained, explicit, reenabled, fallback, allDisabled, noChoiceReenabled, disabledSelected];
   },
   "options is always what a select offers now, and no array"(document, root, AbortController, MutationObserver, Option) {
     const a = document.createElement("select"), {options} = a, before = [options.length, a.value], one = new Option("One", "1"), two = new Option("Two", "2");
@@ -677,8 +719,10 @@ export const expected = {
   "getElementById and querySelector of the document see what is attached": [null, null, true, true],
   "replaceWith puts a node in the same place": ["cb", false, true],
   "a select keeps its chosen value": ["recent", "tool", "recent"],
+  "input and textarea placeholder reflect their own attributes independently of value": [["",null,"typed","initial","initial","note"],["Filter models by name or provider","Filter models by name or provider",true,"typed","Line one\nLine two","Line one\nLine two","note"],["literal attribute","typed","",false,"note"],["","",true,"again","again"],["",null,false,"typed"]],
   "an option made from a label and a value has both": ["Two words", "v", "v", "  Two  words ", false, "None", "", "", "Own text", "Own text", null],
   "option value reflects its attribute without changing selected choice": [["old","Named chosen",null,"selected","Named chosen",true,"model-a","Model B"],["tier-a","tier-a",true,"17","",""],["Named chosen","Named chosen","","Model B",null],"New name",["new-tier","new-tier","new-tier",true,"new-model",true],"changed-tier",true,"changed-model"],
+  "an option reflects its own disabled attribute without changing its selected choice": [[false,null,false],[true,"false",true],[true,""],[false,false,null],[true,"blocked",false,"b",true],[true,"b",true],["a",true],[false,false,false,"a",true],["b",true],[true,true,"",null],[false,"y",true],[true,false,"x",true]],
   "options is always what a select offers now, and no array": [[0, ""], true, 2, true, true, true, ["1", "2"], false],
   "a select whose choice is gone takes its first option": ["", "a", "b", "d", "d", "", "e", "e", ""],
   "a select offers the options of its groups in their place": [["b", 4, "z,a,b,c", 3], true, "c", ["a", "a,b"], "b", ["a", ""]],

@@ -4,8 +4,9 @@
 // states the same promises as cases, which UIProof's own browser lane checks.
 import {Refusal} from "./bind.mjs";
 
-export const VERSION = "uiproof.primitives/19";
+export const VERSION = "uiproof.primitives/20";
 const CAN_BE_DISABLED = ["button", "input", "textarea", "select"];
+const complexSelectMode = (state) => [...state.attributes.keys()].some((name) => /^(?:multiple|size)$/i.test(name));
 const FOLLOWING = 4, PRECEDING = 2;
 // The data-* spellings in the shipped HTML are lower-case. Only a dash
 // followed by a lower-case ASCII letter becomes camel case.
@@ -46,7 +47,7 @@ function selector(text, of, refuse) {
       else if (name) tests.push((self) => self.classes.includes(name));
       else if (attr) {
         if (/^data-/i.test(attr) && !validDataName(attr)) throw bad();
-        if (/^(?:value|selected)$/i.test(attr) && attr !== attr.toLowerCase()) throw bad();
+        if (/^(?:value|selected|disabled|placeholder)$/i.test(attr) && attr !== attr.toLowerCase()) throw bad();
         tests.push((self) => value === undefined ? attribute(self, attr) !== undefined : attribute(self, attr) === value);
       }
       else if (not) { const inner = compound(not.trim()); tests.push((self, element, root) => !inner(self, element, root)); }
@@ -186,10 +187,12 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     const select = of(node).tag === "optgroup" ? of(node).parent : node;
     if (select && of(select).tag === "select") {
       // An option written as selected is chosen when it comes in, the last of them. A
-      // select that has lost its choice, or has none, takes its first option.
+      // select that has lost its choice, or has none, takes its first enabled option.
+      // Own option disabledness is reflected; disabled optgroups are not modelled.
       const now = offered(select);
       for (const option of now) if (of(option).preselected) { of(option).preselected = false; of(select).chosen = option; }
-      if (!now.includes(of(select).chosen)) of(select).chosen = now[0] ?? null;
+      if (now.some((one) => of(one).attributes.has("disabled")) && complexSelectMode(of(select))) throw refuse(`disabled options of this select are not in ${VERSION}`);
+      if (!now.includes(of(select).chosen)) of(select).chosen = now.find((one) => !of(one).attributes.has("disabled")) ?? null;
     }
     for (const observer of watching.get(node) ?? []) observer.records.push({addedNodes, removedNodes});
   };
@@ -331,13 +334,15 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       let am;
       while ((am = re.exec(attrs))) {
         const name = am[1], value = decodeEntities(am[2] ?? am[3] ?? am[4] ?? "");
-        if (tag === "option" && /^(?:value|selected)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
+        if (/^placeholder$/i.test(name) && name !== name.toLowerCase()) throw refuse(`placeholder attribute ${name} is not in ${VERSION}`);
+        if (tag === "option" && /^(?:value|selected|disabled)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
         if (/^on/i.test(name) || name === "style") throw refuse(`${name} attribute in innerHTML is not in ${VERSION}`);
         if (name === "class") self.classes = [...new Set(value.split(/\s+/).filter(Boolean))];
         else if (name === "id") self.id = value;
         else if (name === "hidden") self.hidden = true;
         else if (/^data-/i.test(name)) self.dataset[dataName(name)] = value;
-        else if (name === "disabled" && ["option", "optgroup"].includes(tag)) throw refuse(`${name} of an option is not in ${VERSION}`);
+        else if (name === "disabled" && tag === "option") self.attributes.set(name, value);
+        else if (/^disabled$/i.test(name) && tag === "optgroup") throw refuse(`${name} of an option group is not in ${VERSION}`);
         else if (name === "disabled" && CAN_BE_DISABLED.includes(tag)) { self.disabled = true; self.attributes.set(name, ""); }
         else if (name === "selected" && tag === "option") { self.preselected = true; self.attributes.set(name, value); }
         else if (name === "type" || name === "value" && tag === "input") {
@@ -513,10 +518,12 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       return state.listeners.some(({kind}) => kinds.includes(kind)) || kinds.some((kind) => Object.hasOwn(state.raw, "on" + kind));
     });
   };
-  // A disabled button gets no click. Other elements have no such flag here.
+  // A disabled button gets no click. An option reflects its own content
+  // attribute, independently of selectedness and any ancestor.
   define(Element, {disabled: {
-    get() { if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`); return of(this).disabled ?? false; },
+    get() { if (of(this).tag === "option") return of(this).attributes.has("disabled"); if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`); return of(this).disabled ?? false; },
     set(value) {
+      if (of(this).tag === "option") { change(); writeOptionDisabled(this, value ? "" : null); return; }
       if (!CAN_BE_DISABLED.includes(of(this).tag)) throw refuse(`disabled is a control's in ${VERSION}`);
       if (value && focused && of(focused) === of(this)) {
         // Both observed engines retain focus through the setter, but a
@@ -587,14 +594,42 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     get() { if (!FIELDS.includes(of(this).tag)) throw refuse(`required is a field's in ${VERSION}`); return of(this).attributes.has("required"); },
     set(value) { if (!FIELDS.includes(of(this).tag)) throw refuse(`required is a field's in ${VERSION}`); change(); if (value) of(this).attributes.set("required", ""); else of(this).attributes.delete("required"); },
   }});
-  const plain = (name) => { if (/^(data-|class$|id$|hidden$|disabled$)/.test(name)) throw refuse(`attribute ${name} is set through its property in ${VERSION}`); return name; };
+  // The native input and textarea DOMString property reflects its own
+  // content attribute. Rendering placeholder glyphs is not a DOM promise.
+  define(Element, {placeholder: {
+    get() { if (!["input", "textarea"].includes(of(this).tag)) throw refuse(`placeholder is a text field's in ${VERSION}`); return of(this).attributes.get("placeholder") ?? ""; },
+    set(value) { if (!["input", "textarea"].includes(of(this).tag) || typeof value !== "string") throw refuse(`that placeholder is not in ${VERSION}`); change(); of(this).attributes.set("placeholder", value); },
+  }});
+  const plain = (name, node) => { if (/^disabled$/i.test(name) && of(node).tag === "optgroup") throw refuse(`disabled of an option group is not in ${VERSION}`); if (name === "disabled" && of(node).tag === "option") return name; if (/^(data-|class$|id$|hidden$|disabled$)/.test(name)) throw refuse(`attribute ${name} is set through its property in ${VERSION}`); return name; };
   const checkedOptionAttribute = (node, name) => {
-    if (of(node).tag === "option" && /^(?:value|selected)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
+    if (/^placeholder$/i.test(name) && name !== name.toLowerCase()) throw refuse(`placeholder attribute ${name} is not in ${VERSION}`);
+    if (of(node).tag === "option" && /^(?:value|selected|disabled)$/i.test(name) && name !== name.toLowerCase()) throw refuse(`option attribute ${name} is not in ${VERSION}`);
     return name;
+  };
+  const writeOptionDisabled = (node, value) => {
+    const select = path(node).findLast((one) => of(one).tag === "select");
+    // Chromium and WebKit retain an existing choice even when it becomes
+    // disabled. With all options disabled and no choice, enabling one chooses
+    // that newly available option. Do not guess the result of an explicitly
+    // deselected select that already contains an enabled option.
+    let choose = false;
+    if (select) {
+      const state = of(select);
+      if (complexSelectMode(state)) throw refuse(`disabled options of this select are not in ${VERSION}`);
+      if (!state.chosen) {
+        const now = offered(select);
+        if (!now.includes(node) || now.some((one) => !of(one).attributes.has("disabled"))) throw refuse(`changing disabledness of an otherwise selectable select with no choice is not in ${VERSION}`);
+        choose = value === null;
+      }
+    }
+    if (value === null) of(node).attributes.delete("disabled"); else of(node).attributes.set("disabled", value);
+    if (choose) of(select).chosen = node;
   };
   const writeAttribute = (node, name, value) => {
     const self = of(node);
     checkedOptionAttribute(node, name);
+    if (self.tag === "option" && name === "disabled") { writeOptionDisabled(node, value); return; }
+    if (self.tag === "select" && value !== null && /^(?:multiple|size)$/i.test(name) && offered(node).some((one) => of(one).attributes.has("disabled"))) throw refuse(`disabled options of this select are not in ${VERSION}`);
     if (name === "type" || name === "name") { setGrouping(node, name, value); return; }
     if (self.tag === "option" && name === "selected") throw refuse(`changing an option's selected attribute is not in ${VERSION}`);
     if (name === "form" && (checkable(self) || FIELDS.includes(self.tag) || self.tag === "button")) throw refuse(`a control of a form elsewhere is not in ${VERSION}`);
@@ -640,11 +675,11 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     replaceChildren(...nodes) { change(); attach(this, nodes, null, true); },
     setAttribute(name, value) {
       if (/^data-/i.test(name)) { of(this).dataset[dataName(name)] = value; return; }
-      change(); writeAttribute(this, plain(name), String(value));
+      change(); writeAttribute(this, plain(name, this), String(value));
     },
     removeAttribute(name) {
       if (/^data-/i.test(name)) { delete of(this).dataset[dataName(name)]; return; }
-      change(); writeAttribute(this, plain(name), null);
+      change(); writeAttribute(this, plain(name, this), null);
     },
     hasAttribute(name) { return this.getAttribute(name) !== null; },
     // A disabled, hidden or detached element, and one that is no control and has
@@ -670,7 +705,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     select() { if (!FIELDS.includes(of(this).tag)) throw refuse(`select is a field's in ${VERSION}`); },
     getAttribute(name) {
       if (/^data-/i.test(name)) return of(this).dataset[dataName(name)] ?? null;
-      return of(this).attributes.get(checkedOptionAttribute(this, plain(name))) ?? null;
+      return of(this).attributes.get(checkedOptionAttribute(this, plain(name, this))) ?? null;
     },
     matches(wanted) { return matcher(wanted)(this, this); },
     closest(wanted) { const fits = matcher(wanted); for (const node of path(this).reverse()) if (isElement(node) && fits(node, this)) return node; return null; },
@@ -850,7 +885,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
     if (!element.isConnected || hidden(element) || !enabled(element) || self.attributes.has("readonly") || !(self.tag === "select" || self.tag === "textarea" || ["text", "url"].includes(inputType(self)))) throw refuse(`editing this control is not in ${VERSION}`);
     if (self.tag === "select") {
       const option = offered(element).find((one) => optionValue(one) === String(value));
-      if (!option || hidden(option)) throw refuse(`editing to an unavailable option is not in ${VERSION}`);
+      if (!option || hidden(option) || of(option).attributes.has("disabled")) throw refuse(`editing to an unavailable option is not in ${VERSION}`);
     }
     element.value = value;
     bubble(element, "input");
@@ -867,6 +902,7 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
       if (Object.keys(more).length) throw refuse(`field event with extra fields is not in ${VERSION}`);
       return bubble(element, kind).heard;
     }
+    if (kind === "click" && of(element).tag === "option" && of(element).attributes.has("disabled")) throw refuse(`clicking a disabled option is not in ${VERSION}`);
     if (kind === "click" && CAN_BE_DISABLED.includes(of(element).tag) && !enabled(element)) return [];
     let prevented = false;
     const heard = hear(element, kind, {preventDefault() { prevented = true; }, ...more});
