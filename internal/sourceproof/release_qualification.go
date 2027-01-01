@@ -11,7 +11,7 @@ import (
 // signed release may replace this exact source constant, with the digest of
 // the actual complete producer qualification manifest. There is no CLI or
 // environment switch to enable certification.
-const releaseQualificationSHA256 = ""
+const releaseQualificationSHA256 = "168f0452889de08b58203a8db4a84a7c021605a68c0907836908c6096c4fdf9f"
 
 //go:embed release_qualification_manifest.json
 var embeddedReleaseQualification []byte
