@@ -11,7 +11,7 @@ import (
 // signed release may replace this exact source constant, with the digest of
 // the actual complete producer qualification manifest. There is no CLI or
 // environment switch to enable certification.
-const releaseQualificationSHA256 = "39d28d728a951051d171292497c4ee19ad0610d5762eed541d9d34aaa299d900"
+const releaseQualificationSHA256 = ""
 
 //go:embed release_qualification_manifest.json
 var embeddedReleaseQualification []byte
@@ -44,7 +44,7 @@ func verifyQualificationManifest(body []byte, digest string) error {
 }
 
 var exactReleaseDependencies = map[string][2]string{
-	"github.com/darrenoakey/uiproof-quickjs": {"v0.1.0-uiproof.1", "h1:ckaApKIWDtkeK5ceBlKKLMTEB/ZpAMn4g9bB/ErogZY="},
+	"github.com/darrenoakey/uiproof-quickjs": {"v0.1.0-uiproof.2", "h1:0BNYwlRVBsdKGKIPDQ6jJH/RYzgZn8Ru8npab0In2Ig="},
 	"github.com/go-quickjs/go-intl":          {"v0.11.0", "h1:hp5nZFeAC9P7J0cfYZTGxrYcj1jq80N/vAdfVTUFuf0="},
 	"golang.org/x/sys":                       {"v0.41.0", "h1:Ivj+2Cp/ylzLiEU89QhWblYnOE9zerudt9Ftecq2C6k="},
 }

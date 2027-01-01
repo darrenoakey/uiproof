@@ -170,6 +170,10 @@ Applications must independently verify their actual executable and
 qualification identity before admitting a signed gate result. The engine
 dependency is pinned without a local replacement:
 [UIProof QuickJS v0.1.0-uiproof.1](https://github.com/darrenoakey/uiproof-quickjs/tree/v0.1.0-uiproof.1).
+The current next development source pins the candidate engine v0.1.0-uiproof.2
+for exact directive-span coverage and multiline excerpt producer coverage.
+It is not a qualified checker release; the historical .2 quickstart above
+continues to refer only to its exact published artifact.
 
 ## Producer-only Details dialog reference
 

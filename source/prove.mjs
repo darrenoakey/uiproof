@@ -43,7 +43,8 @@ function unexecuted(coverage, programs, subject) {
   const seen = new Map(); // name -> offsets that ran in some case
   const units = new Set(subject.map((name) => named(name)[0]));
   for (const {url, functions} of coverage) {
-    const name = /^bound:(.+)$/.exec(url)?.[1];
+    // An excerpt's bound name is its exact source, including newlines.
+    const name = /^bound:(.+)$/s.exec(url)?.[1];
     if (!units.has(name)) continue;
     const bound = programs.map((program) => program.compiled.get(name)).find(Boolean);
     const ran = new Uint8Array(bound.prefix + bound.code.length);
