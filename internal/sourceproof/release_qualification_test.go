@@ -11,7 +11,7 @@ func validBuildInfoFixtureFor(goos, goarch string) *debug.BuildInfo {
 	// Use the actual qualified module identities, with explicit independent
 	// platform membership. Do not derive the fixture count from the guard.
 	info.Deps = []*debug.Module{
-		{Path: "github.com/darrenoakey/uiproof-quickjs", Version: "v0.1.0-uiproof.1", Sum: "h1:ckaApKIWDtkeK5ceBlKKLMTEB/ZpAMn4g9bB/ErogZY="},
+		{Path: "github.com/darrenoakey/uiproof-quickjs", Version: "v0.1.0-uiproof.2", Sum: "h1:0BNYwlRVBsdKGKIPDQ6jJH/RYzgZn8Ru8npab0In2Ig="},
 		{Path: "github.com/go-quickjs/go-intl", Version: "v0.11.0", Sum: "h1:hp5nZFeAC9P7J0cfYZTGxrYcj1jq80N/vAdfVTUFuf0="},
 	}
 	if goarch == "amd64" {
