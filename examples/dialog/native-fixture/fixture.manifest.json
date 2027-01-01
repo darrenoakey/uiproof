@@ -1,0 +1,89 @@
+{
+  "schema": "uiproof.public-qualified-fixture/1",
+  "release": "v0.1.0-native.2",
+  "qualified_verifier_source_commit": "05082b04f0f17c89c0e844e9ccf87086cb8c15d7",
+  "qualification_sha256": "39d28d728a951051d171292497c4ee19ad0610d5762eed541d9d34aaa299d900",
+  "bundle_sha256": "c58a4bc3112b08d112e2abd0830e1cb842d7ced228ac7031922826583df017fa",
+  "bundle_refs": {
+    "arch-positive": "32f612dbfdf659d9a8e44b8cccedf9a2f99f90e6",
+    "arch-negative": "1434b390d02076926ed691490f1ec812f67ba3dd",
+    "arch-wrong-manifest": "3425cefe96dc6fc837cdfd12988e1f5ca3ee4d8b"
+  },
+  "positive_tree": "dfb4a65000b8db70a0c86f75fb9ed5895a75a5b7",
+  "qualified_fixture_ids": {
+    "original": "32f612dbfdf659d9a8e44b8cccedf9a2f99f90e6",
+    "original_pin": "80b809a6666f5630246120f0e2489e3d30fabe8e837a30bf3edeea64c7c1b755",
+    "negative": "1434b390d02076926ed691490f1ec812f67ba3dd",
+    "negative_pin": "80b809a6666f5630246120f0e2489e3d30fabe8e837a30bf3edeea64c7c1b755",
+    "wrong_manifest": "3425cefe96dc6fc837cdfd12988e1f5ca3ee4d8b",
+    "wrong_pin": "96d3cf3112063447d1b78357a18c96f89b8d992176ed323155821347a5a60842"
+  },
+  "positive_snapshot_files": {
+    "examples/dialog/app.js": {
+      "sha256": "a92808b1ebea7cc3c8cd8dfb2f4ef3e1847005ab2830448ddd8bd6a9bd7a20c1",
+      "git_blob": "edc22e8a8d4b321fd07045d00bcb2428b9d1eee4",
+      "mode": "100644"
+    },
+    "examples/native-script-union-conformance/app.js": {
+      "sha256": "92a2db47d82a9428c540213d53f6554346d83a6fa9f2c91d93a6b6451f824218",
+      "git_blob": "5b0dcb96fed0decfcef09e37cec4513d351204d2",
+      "mode": "100644"
+    },
+    "pin.json": {
+      "sha256": "80b809a6666f5630246120f0e2489e3d30fabe8e837a30bf3edeea64c7c1b755",
+      "git_blob": "305d20b83e15a8441bb69c66db8dfa976846b301",
+      "mode": "100644"
+    },
+    "source/VENDORED.json": {
+      "sha256": "0d477f7cd76b4f4278ed9b631a4feefacc5ad8daf2b6f78ccda273373e766e99",
+      "git_blob": "2a1c7ee8cccf9303e85b29030d5d390c3d9af5e1",
+      "mode": "100644"
+    },
+    "source/bind.mjs": {
+      "sha256": "ef9e465651ef0faf26de7e1a295209e5c673cf74f875c311cb8d5c628f85ac26",
+      "git_blob": "f956c3990cac0658887c93ead125b6e7dd4e00a8",
+      "mode": "100644"
+    },
+    "source/examples/dialog.mjs": {
+      "sha256": "595a4d6a41e883e68815585b1a50fe31c71b5685e870bd7954a0e183d6f647be",
+      "git_blob": "aed45f7b3d4e9d0016fb4e6207250ed56bd4cd9b",
+      "mode": "100644"
+    },
+    "source/examples/native-script-union-conformance.mjs": {
+      "sha256": "784a3144a24fb6db24b9b563b25c857c2ab89a49861597a0cfb3ec467c5c119e",
+      "git_blob": "8301c8bdf62fb96cb8f9cb62f44adff33dd6a035",
+      "mode": "100644"
+    },
+    "source/explore.mjs": {
+      "sha256": "d162053f91b1aebe25ee6571388459a0c5ba45643bc47d6fb133769e9a5d2555",
+      "git_blob": "33846eff60d760fc01997381f6f795564b31967c",
+      "mode": "100644"
+    },
+    "source/primitives.mjs": {
+      "sha256": "87fd54b309215fe4c169400a6d2a4a2146fba3338d9a3b7d71209b8c0d84c05d",
+      "git_blob": "1270ef8480bd8931c2ebb4a747d6a9ae45a3e8f3",
+      "mode": "100644"
+    },
+    "source/prove.mjs": {
+      "sha256": "d10d6c07f348c3a8e5d3321b8e1d1ae1a003f1181042ee3a543ea12cc4a1e968",
+      "git_blob": "28e43e0aec00756205cddbc15faaf6d7bf5ff812",
+      "mode": "100644"
+    },
+    "source/vendor.mjs": {
+      "sha256": "98dd8933064d6bde190e7573ba1c2663259e8a968e9d4c07171849d337edf2a9",
+      "git_blob": "d9ccf0477b9882c51573b8e4e6ad32a5c518420f",
+      "mode": "100644"
+    }
+  },
+  "public_evidence": {
+    "linux_amd64": "https://github.com/darrenoakey/uiproof/releases/download/v0.1.0-native.2/public-qualified-cli-evidence.json",
+    "macos_arm64": "https://github.com/darrenoakey/uiproof/releases/download/v0.1.0-native.2/macos-arm64-qualified-evidence.json"
+  },
+  "history_scope": "Six original synthetic public fixture commits; positive plain snapshot is byte-identical to bundle; two child branches contain one union-source fault and one qualification-pin fault.",
+  "original_qualification_receipts": {
+    "dialog.native.json": "bc4f51a85e5df826264b398fa9570ce747003a041326a4342e554da843cb7baf",
+    "dialog.producer.json": "9030abb2637353c5aba9f26ce736a4127de8b384cc89af34faf93cc9d6815100",
+    "wrong-manifest.native.json": "5bef98b341354a267641f771e26e8c0311cf65ba61579a348faff27fe0b002f8",
+    "union-negative.native.json": "649312448d9c2763c3766583099eb2b88530a19407e772db427d3f84f17fb486"
+  }
+}
