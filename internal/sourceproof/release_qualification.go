@@ -11,7 +11,7 @@ import (
 // signed release may replace this exact source constant, with the digest of
 // the actual complete producer qualification manifest. There is no CLI or
 // environment switch to enable certification.
-const releaseQualificationSHA256 = "6d8ee684607f2bdcf430827b34625f77645e56b86cc699b9b751b5df89aa6cf7"
+const releaseQualificationSHA256 = "39d28d728a951051d171292497c4ee19ad0610d5762eed541d9d34aaa299d900"
 
 //go:embed release_qualification_manifest.json
 var embeddedReleaseQualification []byte
@@ -70,17 +70,6 @@ func verifyReleaseBuildInfo(info *debug.BuildInfo) error {
 	if info == nil || info.GoVersion != "go1.27.0" || info.Path != "github.com/darrenoakey/uiproof/cmd/uiproof-source" || info.Main.Path != "github.com/darrenoakey/uiproof" || info.Main.Replace != nil {
 		return fmt.Errorf("wrong qualified Go executable identity")
 	}
-	if len(info.Deps) != len(exactReleaseDependencies) {
-		return fmt.Errorf("qualified module count differs")
-	}
-	seen := map[string]bool{}
-	for _, dep := range info.Deps {
-		want, ok := exactReleaseDependencies[dep.Path]
-		if !ok || seen[dep.Path] || dep.Replace != nil || dep.Version != want[0] || dep.Sum != want[1] {
-			return fmt.Errorf("qualified module identity differs")
-		}
-		seen[dep.Path] = true
-	}
 	settings := map[string]string{}
 	for _, s := range info.Settings {
 		if _, ok := settings[s.Key]; ok {
@@ -98,6 +87,27 @@ func verifyReleaseBuildInfo(info *debug.BuildInfo) error {
 	}
 	if settings["GOARCH"] != "amd64" && settings["GOARCH"] != "arm64" {
 		return fmt.Errorf("unqualified target architecture")
+	}
+	// Actual CGO-disabled amd64 artifacts link x/sys on Darwin and Linux;
+	// the arm64 artifacts on both systems do not. Require the exact
+	// architecture-dependent set, never a generic optional dependency.
+	wantCount := len(exactReleaseDependencies)
+	if settings["GOARCH"] == "arm64" {
+		wantCount--
+	}
+	if len(info.Deps) != wantCount {
+		return fmt.Errorf("qualified module count differs")
+	}
+	seen := map[string]bool{}
+	for _, dep := range info.Deps {
+		if dep == nil {
+			return fmt.Errorf("qualified module identity absent")
+		}
+		want, ok := exactReleaseDependencies[dep.Path]
+		if !ok || (settings["GOARCH"] == "arm64" && dep.Path == "golang.org/x/sys") || seen[dep.Path] || dep.Replace != nil || dep.Version != want[0] || dep.Sum != want[1] {
+			return fmt.Errorf("qualified module identity differs")
+		}
+		seen[dep.Path] = true
 	}
 	return nil
 }
