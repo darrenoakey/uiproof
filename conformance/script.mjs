@@ -140,9 +140,10 @@ export async function attempt(browser, wasm, wasmExec) {
 // primitives runs the contract that source proofs rely on against the engine's
 // own document, and returns the promises it does not keep.
 export async function primitives(browser, cases, expected) {
-  const context = await browser.newContext();
+  const broken = [];
+  const casesContext = await browser.newContext();
   try {
-    const page = await context.newPage(), broken = [];
+    const page = await casesContext.newPage();
     await page.exposeFunction("__uiproofEdit", async (id, value) => {
       if (id === "uiproof-edit-text") await page.locator("#uiproof-edit-text").fill(value);
       else if (id === "uiproof-edit-select") await page.locator("#uiproof-edit-select").selectOption(value);
@@ -156,6 +157,16 @@ export async function primitives(browser, cases, expected) {
       })()`));
       if (got !== JSON.stringify(expected[name])) broken.push({name, got});
     }
+  } finally {
+    await casesContext.close();
+  }
+  // The physical validation/focus observations are independent of the
+  // preceding cases. Shared-context runs have observed unstable focus timing;
+  // run these assertions from a separate equivalent fresh browser context.
+  // No check, case ordering, or event assertion changes.
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
     // The host intentionally refuses validation rather than modelling it.
     // Prove separately that the actual browser does NOT submit this form;
     // source/source.test.mjs asserts the corresponding contract refusal.

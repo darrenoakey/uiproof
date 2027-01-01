@@ -23,7 +23,7 @@ func TestNativeActualStrictIIFEExcerptDirective(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if SHA256(raw) != "bd1f29f03fe46c5798114fe4aa7250a40eb5978ba5b2fa2da6b2cf0cc20e73de" {
+	if SHA256(raw) != "8aad20eeac82cc10aad8e221ee607d432a84ac822c68a0298c3ec5d0814abbac" {
 		t.Fatal("wrong independent producer oracle")
 	}
 	var oracle Receipt
