@@ -43,7 +43,11 @@ func runningEngineIdentity() (EngineIdentity, map[string]string, error) {
 			}
 		}
 	}
-	return EngineIdentity{Name: "pure-Go native source verifier (development)", Revision: revision, SHA256: sha}, map[string]string{"native-verifier": sha}, nil
+	name := "pure-Go native source verifier (development)"
+	if qualifiedNativeBuild() {
+		name = "pure-Go native committed-source verifier"
+	}
+	return EngineIdentity{Name: name, Revision: revision, SHA256: sha}, map[string]string{"native-verifier": sha}, nil
 }
 
 // RunCommittedProofFile is the standalone native evidence entry point used
@@ -101,19 +105,24 @@ func RunCommittedProofFile(ctx context.Context, p *CommittedProof, opts Campaign
 	receipt.RawCatalogIncomplete = evidence.RawCatalogIncomplete
 	receipt.CoverageIncomplete = true
 	if runErr == nil && qualifiedCommittedProof(p, opts) {
-		if evidence.RawCatalogIncomplete || evidence.ProjectionError != "" {
-			runErr = fmt.Errorf("actual native coverage incomplete")
-		} else {
-			receipt.CoverageIncomplete = false
-			receipt.Proof.QualificationSHA256 = releaseQualificationSHA256
-			expected := Enrollment{Cases: p.entry.Scenarios, QualificationSHA256: releaseQualificationSHA256}
-			if opts.Mutants {
-				expected.Mutants = p.entry.Faults
+		if deadline, ok := ctx.Deadline(); !ok || deadline.Sub(started) > 120*time.Second {
+			runErr = fmt.Errorf("qualified proof requires original 120-second maximum")
+		}
+		if runErr == nil {
+			if evidence.RawCatalogIncomplete || evidence.ProjectionError != "" {
+				runErr = fmt.Errorf("actual native coverage incomplete")
+			} else {
+				receipt.CoverageIncomplete = false
+				receipt.Proof.QualificationSHA256 = releaseQualificationSHA256
+				expected := Enrollment{Cases: p.entry.Scenarios, QualificationSHA256: releaseQualificationSHA256}
+				if opts.Mutants {
+					expected.Mutants = p.entry.Faults
+				}
+				status, err := writer.Finish(receipt, expected)
+				evidence.Observed = status
+				evidence.CoverageIncomplete = err != nil
+				return evidence, err
 			}
-			status, err := writer.Finish(receipt, expected)
-			evidence.Observed = status
-			evidence.CoverageIncomplete = err != nil
-			return evidence, err
 		}
 	}
 	if runErr == nil {
