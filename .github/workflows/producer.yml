@@ -23,8 +23,52 @@ jobs:
         with:
           go-version: '1.27.0'
           cache: false
-      - name: Producer positive and negative proof engine tests
-        run: go test -count=1 -timeout=4m -v ./internal/sourceproof ./cmd/uiproof
+      - name: Producer positive and negative proof engine tests (ordinary host)
+        # This one existing test explicitly requires a physically isolated
+        # filesystem/network namespace, including absolute executable
+        # absence and socket denial. It remains unchanged and separately
+        # required for consumer confinement qualification; this ordinary
+        # producer job cannot attest that boundary.
+        run: go test -count=1 -timeout=4m -v -skip '^TestNativeConsumerCleanRuntimeBoundary
+      - name: Actual standalone command in an ordinary directory
+        shell: bash
+        run: |
+          set -eu
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          go build -o "$scratch/uiproof" ./cmd/uiproof
+          mkdir -p "$scratch/input/examples/dialog" "$scratch/input/source/examples" "$scratch/empty-path"
+          cp examples/dialog/app.js "$scratch/input/examples/dialog/"
+          cp source/examples/dialog.mjs "$scratch/input/source/examples/"
+          cp source/bind.mjs source/explore.mjs source/primitives.mjs "$scratch/input/source/"
+          test ! -e "$scratch/input/.git"
+          PATH="$scratch/empty-path" "$scratch/uiproof" prove --root "$scratch/input" --spec source/examples/dialog.mjs --kit source --out "$scratch/positive.json" --timeout 30s
+          python3 - "$scratch/positive.json" "$scratch/input/examples/dialog/app.js" <<'PY'
+          import json, pathlib, sys
+          result = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert result["status"] == "holds" and result["coverage_complete"] is True
+          assert len(result["cases"]) == 1 and result["cases"][0]["paths"] > 0
+          assert not ({"mutants", "proof"} & set(result))
+          print("Actual standalone positive proof: holds")
+          file = pathlib.Path(sys.argv[2])
+          source = file.read_text()
+          old = "      name.textContent = item.name;"
+          assert source.count(old) == 1
+          file.write_text(source.replace(old, "      name.textContent = items[0].name;"))
+          PY
+          set +e
+          PATH="$scratch/empty-path" "$scratch/uiproof" prove --root "$scratch/input" --spec source/examples/dialog.mjs --kit source --out "$scratch/violation.json" --timeout 30s
+          status=$?
+          set -e
+          test "$status" -eq 1
+          python3 - "$scratch/violation.json" <<'PY'
+          import json, pathlib, sys
+          result = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert result["status"] == "violated"
+          assert result["cases"][0]["violation"]["because"]
+          print("Actual changed-source proof: violated")
+          PY
+ ./internal/sourceproof ./cmd/uiproof
       - name: Actual standalone command in an ordinary directory
         shell: bash
         run: |
