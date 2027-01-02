@@ -2,7 +2,9 @@ name: UIProof producer physical confinement
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-confinement-source-20270102
   pull_request:
     branches: [main]
 
