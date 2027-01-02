@@ -292,8 +292,9 @@ func TestNativeOriginalPrimitiveContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	ns, err := rt.EvalModuleContext(ctx, "uiproof-native-primitive-contract.mjs", `
-import {cases,expected} from "./source/contract.mjs";
+import {cases,expected,modelRefusals} from "./source/contract.mjs";
 import {create} from "./source/primitives.mjs";
+import {Refusal} from "./source/bind.mjs";
 const equal=(a,b)=>{
  if(Object.is(a,b))return true;
  if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
@@ -301,14 +302,18 @@ const equal=(a,b)=>{
  return ka.length===kb.length&&ka.every((k,i)=>k===kb[i]&&equal(a[k],b[k]));
 };
 const results=[];
-if(!equal(Object.keys(cases),Object.keys(expected)))throw Error("contract enrollment differs");
+if(!equal(Object.keys(cases),Object.keys(expected))||!Object.keys(modelRefusals).every(name=>Object.hasOwn(cases,name)))throw Error("contract enrollment differs");
 for(const [name,run] of Object.entries(cases)){
  const due=[], host=create(undefined,[],{closes:(tell)=>due.push(tell)});
  const later=()=>{for(const tell of due.splice(0))tell();};
  try {
   const answer=await run(host.document,host.root(),host.abortController(false),host.MutationObserver,host.Option,later,host.edit,()=>{});
-  results.push({name,holds:equal(answer,expected[name]),answer,expected:expected[name]});
- } catch(e){results.push({name,holds:false,error:String(e)});}
+  const wantsRefusal=Object.hasOwn(modelRefusals,name);
+  results.push({name,holds:!wantsRefusal&&equal(answer,expected[name]),answer,expected:expected[name],error:wantsRefusal?"portable model incorrectly returned a verdict":""});
+ } catch(e){
+  const expectedRefusal=Object.hasOwn(modelRefusals,name)&&e instanceof Refusal&&e.message===modelRefusals[name];
+  results.push({name,holds:expectedRefusal,expectedRefusal,error:expectedRefusal?"":String(e)});
+ }
 }
 export const result=JSON.stringify(results);
 `)
@@ -322,6 +327,7 @@ export const result=JSON.stringify(results);
 	var results []struct {
 		Name             string
 		Holds            bool
+		ExpectedRefusal  bool
 		Error            string
 		Answer, Expected json.RawMessage
 	}
@@ -336,7 +342,17 @@ export const result=JSON.stringify(results);
 			t.Errorf("%s: %s; got %s expected %s", result.Name, result.Error, result.Answer, result.Expected)
 		}
 	}
-	t.Logf("%d original producer primitive cases actually ran", len(results))
+	refusals := 0
+	for _, result := range results {
+		if result.ExpectedRefusal {
+			refusals++
+			t.Logf("%s: exact expected portable refusal (no verdict)", result.Name)
+		}
+	}
+	if refusals != 1 {
+		t.Errorf("expected exactly one engine-dependent portable refusal, got %d", refusals)
+	}
+	t.Logf("%d producer primitive cases ran, %d exact expected refusal(s)", len(results), refusals)
 }
 
 // The actual original storage contract's phase functions are bound as source,
