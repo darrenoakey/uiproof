@@ -55,6 +55,8 @@ type DirectoryResult struct {
 	Cases []CaseReceipt `json:"cases"`
 	Bound map[string]BoundReceipt `json:"bound"`
 	Unexecuted []string `json:"unexecuted"`
+	CoverageComplete bool `json:"coverage_complete"`
+	CoverageProblem string `json:"coverage_problem,omitempty"`
 	Primitives string `json:"primitives"`
 	Inputs json.RawMessage `json:"inputs,omitempty"`
 	InputSHA256 string `json:"input_sha256,omitempty"`
@@ -258,8 +260,13 @@ func RunDirectoryProof(ctx context.Context, dir, spec, kit string, opts Director
 	result.Unexecuted = evidence.Unexecuted
 	result.LoadedModules = h.loaded
 	if err != nil { return fail(err) }
-	if evidence.RawCatalogIncomplete || evidence.ProjectionError != "" || evidence.Unexecuted == nil || len(evidence.Bound) == 0 || len(evidence.Cases) != len(names) {
-		return fail(fmt.Errorf("actual proof execution or coverage incomplete"))
+	result.CoverageComplete = !evidence.RawCatalogIncomplete && evidence.ProjectionError == "" && evidence.Unexecuted != nil
+	if !result.CoverageComplete {
+		result.CoverageProblem = evidence.ProjectionError
+		if result.CoverageProblem == "" { result.CoverageProblem = "actual native coverage incomplete" }
+	}
+	if len(evidence.Bound) == 0 || len(evidence.Cases) != len(names) {
+		return fail(fmt.Errorf("actual proof execution incomplete"))
 	}
 	for i, actual := range evidence.Cases {
 		if actual.Case != names[i] || actual.Reached == nil || actual.Paths < 0 ||
@@ -268,6 +275,14 @@ func RunDirectoryProof(ctx context.Context, dir, spec, kit string, opts Director
 			return fail(fmt.Errorf("actual scenario witness incomplete"))
 		}
 	}
-	if good { result.Status = "holds" } else { result.Status = "violated" }
+	if !good {
+		// A real violation with its actual witness is a failed proof, even
+		// when the early counterexample prevented full coverage projection.
+		// Do not claim coverage completeness for that failure.
+		result.Status = "violated"
+		return result, nil
+	}
+	if !result.CoverageComplete { return fail(fmt.Errorf("actual proof coverage incomplete")) }
+	result.Status = "holds"
 	return result, nil
 }
