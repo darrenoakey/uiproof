@@ -2,7 +2,9 @@ name: UIProof original producer browser conformance
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-browser-conformance-20270102
   pull_request:
     branches: [main]
 
