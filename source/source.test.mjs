@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {test} from "node:test";
 import {Program, Refusal, fromTree, sha256} from "./bind.mjs";
-import {cases, expected} from "./contract.mjs";
+import {cases, expected, modelRefusals} from "./contract.mjs";
 import {Queue, explore} from "./explore.mjs";
 import {create} from "./primitives.mjs";
 import {merge, share, split} from "./shard.mjs";
@@ -18,10 +18,30 @@ const limits = () => ({maxPaths: 1000, late: () => false});
 
 test("the primitive contract keeps its own promises", async () => {
   assert.deepEqual(Object.keys(cases), Object.keys(expected));
+  assert.ok(Object.keys(modelRefusals).every((name) => Object.hasOwn(cases, name)));
   for (const [name, run] of Object.entries(cases)) {
     const due = [], host = create(undefined, [], {closes: (tell) => due.push(tell)});
     const later = () => { for (const tell of due.splice(0)) tell(); };
-    assert.deepEqual(await run(host.document, host.root(), host.abortController(false), host.MutationObserver, host.Option, later, host.edit, () => {}), expected[name], name);
+    const observe = async () => run(host.document, host.root(), host.abortController(false), host.MutationObserver, host.Option, later, host.edit, () => {});
+    if (Object.hasOwn(modelRefusals, name)) {
+      // The same strict actual browser observation remains enrolled there;
+      // this portable model must produce no verdict for that transition.
+      await assert.rejects(observe, (error) => error instanceof Refusal && error.message === modelRefusals[name], name);
+    } else {
+      assert.deepEqual(await observe(), expected[name], name);
+    }
+  }
+});
+
+test("enabling an option in an all-disabled select is refused before state changes", () => {
+  const message = Object.values(modelRefusals)[0];
+  for (const enable of [(option) => { option.disabled = false; }, (option) => option.removeAttribute("disabled")]) {
+    const host = create(), root = host.root();
+    root.innerHTML = '<select><option disabled value="x">X</option><option disabled value="y">Y</option></select>';
+    const select = root.firstElementChild, [x,y] = [...select.options];
+    assert.deepEqual([x.disabled,y.disabled,select.value,select.querySelector("option:checked")], [true,true,"",null]);
+    assert.throws(() => enable(y), (error) => error instanceof Refusal && error.message === message);
+    assert.deepEqual([x.disabled,y.disabled,select.value,select.querySelector("option:checked")], [true,true,"",null]);
   }
 });
 
