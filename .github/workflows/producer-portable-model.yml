@@ -2,7 +2,9 @@ name: UIProof portable primitive model
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-uiproof-portable-primitives-20270102
   pull_request:
     branches: [main]
 
