@@ -364,6 +364,33 @@ export const cases = {
     const disabledSelected = [selected.disabled, other.disabled, select.value, select.querySelector("option:checked") === selected];
     return [initial, attribute, property, clear, parsed, retained, explicit, reenabled, fallback, allDisabled, noChoiceReenabled, disabledSelected];
   },
+  "portable option disabled changes preserve an existing selection and permit all-disabled no choice"(document, root, AbortController, MutationObserver, Option) {
+    const detached = new Option("Detached", "d");
+    const initial = [detached.disabled, detached.getAttribute("disabled"), detached.hasAttribute("disabled")];
+    detached.setAttribute("disabled", "false");
+    const attribute = [detached.disabled, detached.getAttribute("disabled"), detached.matches("[disabled]")];
+    detached.disabled = true;
+    const property = [detached.disabled, detached.getAttribute("disabled")];
+    detached.disabled = false;
+    const clear = [detached.disabled, detached.hasAttribute("disabled"), detached.getAttribute("disabled")];
+    root.innerHTML = '<select><option disabled="blocked" value="a">A</option><option value="b">B</option><option value="c">C</option></select>';
+    const select = root.firstElementChild, [a,b,c] = [...select.options];
+    const parsed = [a.disabled, a.getAttribute("disabled"), b.disabled, select.value, select.querySelector("option:checked") === b];
+    b.disabled = true;
+    const retained = [b.disabled, select.value, select.querySelector("option:checked") === b];
+    select.value = "a";
+    const explicit = [select.value, select.querySelector("option:checked") === a];
+    a.removeAttribute("disabled"); b.disabled = false;
+    const reenabled = [a.disabled, b.disabled, c.disabled, select.value, select.querySelector("option:checked") === a];
+    a.remove(); const fallback = [select.value, select.querySelector("option:checked") === b];
+    select.innerHTML = '<option disabled value="x">X</option><option disabled value="y">Y</option>';
+    const [x,y] = [...select.options];
+    const allDisabled = [x.disabled, y.disabled, select.value, select.querySelector("option:checked")];
+    select.innerHTML = '<option disabled selected value="x">X</option><option value="y">Y</option>';
+    const [selected,other] = [...select.options];
+    const disabledSelected = [selected.disabled, other.disabled, select.value, select.querySelector("option:checked") === selected];
+    return [initial, attribute, property, clear, parsed, retained, explicit, reenabled, fallback, allDisabled, disabledSelected];
+  },
   "options is always what a select offers now, and no array"(document, root, AbortController, MutationObserver, Option) {
     const a = document.createElement("select"), {options} = a, before = [options.length, a.value], one = new Option("One", "1"), two = new Option("Two", "2");
     a.replaceChildren(one, two);
@@ -723,6 +750,7 @@ export const expected = {
   "an option made from a label and a value has both": ["Two words", "v", "v", "  Two  words ", false, "None", "", "", "Own text", "Own text", null],
   "option value reflects its attribute without changing selected choice": [["old","Named chosen",null,"selected","Named chosen",true,"model-a","Model B"],["tier-a","tier-a",true,"17","",""],["Named chosen","Named chosen","","Model B",null],"New name",["new-tier","new-tier","new-tier",true,"new-model",true],"changed-tier",true,"changed-model"],
   "an option reflects its own disabled attribute without changing its selected choice": [[false,null,false],[true,"false",true],[true,""],[false,false,null],[true,"blocked",false,"b",true],[true,"b",true],["a",true],[false,false,false,"a",true],["b",true],[true,true,"",null],[false,"y",true],[true,false,"x",true]],
+  "portable option disabled changes preserve an existing selection and permit all-disabled no choice": [[false,null,false],[true,"false",true],[true,""],[false,false,null],[true,"blocked",false,"b",true],[true,"b",true],["a",true],[false,false,false,"a",true],["b",true],[true,true,"",null],[true,false,"x",true]],
   "options is always what a select offers now, and no array": [[0, ""], true, 2, true, true, true, ["1", "2"], false],
   "a select whose choice is gone takes its first option": ["", "a", "b", "d", "d", "", "e", "e", ""],
   "a select offers the options of its groups in their place": [["b", 4, "z,a,b,c", 3], true, "c", ["a", "a,b"], "b", ["a", ""]],
@@ -758,3 +786,10 @@ export const expected = {
   "native text and select edits give the form the edited named control": [[["input","url","after",true],["input","provider","b",true],["change","provider","b",true]],"after","b"],
   "only elements have classes and match selectors": [["undefined", "undefined"], ["undefined", "undefined"], ["object", "function"]],
 };
+
+// This exact strict browser observation is deliberately retained in cases and
+// expected. It is not a portable model promise: the default model must refuse
+// at the first engine-dependent selectedness transition, never claim a pass.
+export const modelRefusals = Object.freeze({
+  "an option reflects its own disabled attribute without changing its selected choice": "automatic selection when an all-disabled select is re-enabled is not portable in uiproof.primitives/21",
+});
