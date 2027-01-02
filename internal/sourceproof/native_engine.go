@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	_ "time/tzdata" // pinned zones available without host timezone files
 
 	quickjs "github.com/darrenoakey/uiproof-quickjs"
@@ -41,6 +42,7 @@ type NativeCaseInput struct {
 	pinned           *CommittedProof
 	mutantName       string
 	skipCoverage     bool
+	directoryInput   bool
 }
 
 // These ranges are genuine native interpreter evidence. They must not be
@@ -101,6 +103,9 @@ func NativeCase(ctx context.Context, in NativeCaseInput, stderr io.Writer) (Nati
 }
 
 func openNativeSession(ctx context.Context, in NativeCaseInput, stderr io.Writer) (*nativeSession, error) {
+	if in.directoryInput && (in.pinned != nil || in.Edit != nil || in.mutantName != "" || in.skipCoverage) {
+		return nil, fmt.Errorf("ordinary directory proofs only execute actual positive cases")
+	}
 	if in.pinned != nil {
 		// Never honor a caller-provided source/module/edit map for a
 		// committed proof. All of these derive from the verified commit.
@@ -180,6 +185,9 @@ func openNativeSession(ctx context.Context, in NativeCaseInput, stderr io.Writer
 }
 
 func (session *nativeSession) runCase(in NativeCaseInput) (NativeEvidence, error) {
+	if in.directoryInput && (in.pinned != nil || in.Edit != nil || in.mutantName != "" || in.skipCoverage) {
+		return NativeEvidence{}, fmt.Errorf("ordinary directory proofs only execute actual positive cases")
+	}
 	in = normalizeNativeInput(in)
 	host, rt, ctor, ctx := session.host, session.rt, session.ctor, session.host.ctx
 	host.reached = map[string]int{}
@@ -216,13 +224,13 @@ func (session *nativeSession) runCase(in NativeCaseInput) (NativeEvidence, error
 	// process APIs. The actual producer performs its native-realm binding.
 	modules := map[string]any{}
 	for name, module := range in.Modules {
-		modules[name] = jsSource(module)
+		modules[name] = jsSourceForInput(module, in.directoryInput)
 	}
 	var edit any
 	if in.Edit != nil {
 		edit = map[string]any{"name": in.Edit.Name, "in": in.Edit.In, "edits": in.Edit.Edits}
 	}
-	host.program, err = ctor.New(jsSource(in.Source), edit, modules)
+	host.program, err = ctor.New(jsSourceForInput(in.Source, in.directoryInput), edit, modules)
 	if err != nil {
 		return NativeEvidence{}, err
 	}
@@ -300,6 +308,13 @@ func (session *nativeSession) runCase(in NativeCaseInput) (NativeEvidence, error
 
 func jsSource(s Source) map[string]any {
 	return map[string]any{"commit": s.Commit, "file": s.File, "blob": s.Blob, "text": s.Text}
+}
+
+func jsSourceForInput(s Source, directory bool) map[string]any {
+	if directory {
+		return map[string]any{"file": s.File, "text": s.Text, "sha256": SHA256([]byte(s.Text))}
+	}
+	return jsSource(s)
 }
 
 type nativeHost struct {
@@ -515,11 +530,23 @@ func (h *nativeHost) selectCase(name string, strict bool) (quickjs.Value, error)
 }
 
 func (h *nativeHost) checkSourceInputs(in NativeCaseInput) error {
-	if err := verifyNativeSource(in.Source, in.Source.Commit); err != nil {
+	check := func(source Source) error {
+		if !in.directoryInput {
+			return verifyNativeSource(source, in.Source.Commit)
+		}
+		if err := validateFile(source.File); err != nil {
+			return err
+		}
+		if !utf8.ValidString(source.Text) {
+			return fmt.Errorf("source %q is not valid UTF-8", source.File)
+		}
+		return nil
+	}
+	if err := check(in.Source); err != nil {
 		return err
 	}
 	for _, module := range in.Modules {
-		if err := verifyNativeSource(module, in.Source.Commit); err != nil {
+		if err := check(module); err != nil {
 			return err
 		}
 	}
