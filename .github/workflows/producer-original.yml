@@ -2,7 +2,9 @@ name: UIProof original producer controls
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-original-node-tests-20270102
   pull_request:
     branches: [main]
 
