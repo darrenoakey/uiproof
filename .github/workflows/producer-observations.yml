@@ -2,7 +2,9 @@ name: UIProof producer clock Buffer and script-union observations
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-clock-buffer-oracles-20270102
   pull_request:
     branches: [main]
 
