@@ -150,67 +150,16 @@ func runCommittedCampaign(ctx context.Context, p *CommittedProof, strict, brief,
 	if input != nil {
 		e.InputSHA256 = SHA256([]byte(*input))
 	}
-	merged := newNativeCoverage()
-	units := map[string]BoundUnit{}
 	started := time.Now()
 	cpuStart, err := processCPU()
 	if err != nil {
-		return CampaignEvidence{}, err
+		return e, err
 	}
 	good := true
 	if partition == "" || partition == "base" {
-		for _, name := range caseNames {
-			one := in
-			one.Case = name
-			r, startCPU, start, err := timedCase(session, one, brief)
-			if err != nil {
-				return e, err
-			}
-			e.RawCatalogIncomplete = e.RawCatalogIncomplete || r.RawCatalogIncomplete
-			status := "holds"
-			if r.Search.Violation != nil {
-				status = "violated"
-				good = false
-			}
-			e.Cases = append(e.Cases, CaseReceipt{Case: name, Status: status, SearchResult: r.Search, Reached: r.Reached, Milliseconds: time.Since(start).Milliseconds(), CPUMilliseconds: cpuElapsed(startCPU).Milliseconds()})
-			for k, b := range r.Bound {
-				if previous, ok := e.Bound[k]; ok && previous != b {
-					return e, fmt.Errorf("bound identity changed across base scenarios")
-				}
-				e.Bound[k] = b
-			}
-			for k, u := range r.units {
-				if previous, ok := units[k]; ok && previous != u {
-					return e, fmt.Errorf("bound bytes changed across base scenarios")
-				}
-				units[k] = u
-			}
-			for k, text := range r.coverageText {
-				if previous, ok := merged.text[k]; ok && previous != text {
-					return e, fmt.Errorf("coverage script changed between base scenarios")
-				}
-				merged.text[k] = text
-			}
-			for _, r := range r.Coverage {
-				k := spanKey{r.File, r.Kind, r.ScriptID, r.FunctionID, r.Slot, r.FunctionStart, r.FunctionEnd, r.Start, r.End}
-				if ^uint64(0)-merged.events[k] < r.Count {
-					return e, fmt.Errorf("actual coverage counter overflow")
-				}
-				merged.events[k] += r.Count
-			}
-		}
-		// Producer takes coverage after all base cases, before any mutant.
-		var ranges []NativeCoverageRange
-		for k, count := range merged.events {
-			ranges = append(ranges, NativeCoverageRange{File: k.File, Kind: k.Kind, ScriptID: k.ScriptID, FunctionID: k.FunctionID, Slot: k.Slot, FunctionStart: k.FunctionStart, FunctionEnd: k.FunctionEnd, Start: k.Start, End: k.End, Count: count})
-		}
-		subjects, err := h.subjectNames()
+		good, err = runBaseCases(session, in, caseNames, brief, &e)
 		if err != nil {
 			return e, err
-		}
-		e.Unexecuted, err = projectCoverage(merged, ranges, units, subjects)
-		if err != nil {
-			e.ProjectionError = err.Error()
 		}
 	}
 	e.ProofMilliseconds = time.Since(started).Milliseconds()
@@ -248,6 +197,69 @@ func runCommittedCampaign(ctx context.Context, p *CommittedProof, strict, brief,
 	return e, nil
 }
 
+// runBaseCases is the shared actual positive execution and coverage projection.
+// It knows neither committed input provenance nor deliberate fault campaigns.
+func runBaseCases(session *nativeSession, in NativeCaseInput, caseNames []string, brief bool, e *CampaignEvidence) (bool, error) {
+	h := session.host
+	merged := newNativeCoverage()
+	units := map[string]BoundUnit{}
+	good := true
+	for _, name := range caseNames {
+		one := in
+		one.Case = name
+		r, startCPU, start, err := timedCase(session, one, brief)
+		if err != nil {
+			return false, err
+		}
+		e.RawCatalogIncomplete = e.RawCatalogIncomplete || r.RawCatalogIncomplete
+		status := "holds"
+		if r.Search.Violation != nil {
+			status = "violated"
+			good = false
+		}
+		e.Cases = append(e.Cases, CaseReceipt{Case: name, Status: status, SearchResult: r.Search, Reached: r.Reached, Milliseconds: time.Since(start).Milliseconds(), CPUMilliseconds: cpuElapsed(startCPU).Milliseconds()})
+		for k, b := range r.Bound {
+			if previous, ok := e.Bound[k]; ok && previous != b {
+				return false, fmt.Errorf("bound identity changed across base scenarios")
+			}
+			e.Bound[k] = b
+		}
+		for k, u := range r.units {
+			if previous, ok := units[k]; ok && previous != u {
+				return false, fmt.Errorf("bound bytes changed across base scenarios")
+			}
+			units[k] = u
+		}
+		for k, text := range r.coverageText {
+			if previous, ok := merged.text[k]; ok && previous != text {
+				return false, fmt.Errorf("coverage script changed between base scenarios")
+			}
+			merged.text[k] = text
+		}
+		for _, r := range r.Coverage {
+			k := spanKey{r.File, r.Kind, r.ScriptID, r.FunctionID, r.Slot, r.FunctionStart, r.FunctionEnd, r.Start, r.End}
+			if ^uint64(0)-merged.events[k] < r.Count {
+				return false, fmt.Errorf("actual coverage counter overflow")
+			}
+			merged.events[k] += r.Count
+		}
+	}
+	// Producer takes coverage after all base cases, before any mutant.
+	var ranges []NativeCoverageRange
+	for k, count := range merged.events {
+		ranges = append(ranges, NativeCoverageRange{File: k.File, Kind: k.Kind, ScriptID: k.ScriptID, FunctionID: k.FunctionID, Slot: k.Slot, FunctionStart: k.FunctionStart, FunctionEnd: k.FunctionEnd, Start: k.Start, End: k.End, Count: count})
+	}
+	subjects, err := h.subjectNames()
+	if err != nil {
+		return false, err
+	}
+	e.Unexecuted, err = projectCoverage(merged, ranges, units, subjects)
+	if err != nil {
+		e.ProjectionError = err.Error()
+	}
+	return good, nil
+}
+
 func timedCase(s *nativeSession, in NativeCaseInput, brief bool) (NativeEvidence, time.Duration, time.Time, error) {
 	start := time.Now()
 	cpu, err := processCPU()
@@ -281,6 +293,14 @@ func cpuElapsed(start time.Duration) time.Duration {
 }
 
 func (s *nativeSession) prepare(p *CommittedProof, input *string) (json.RawMessage, error) {
+	read := func(file string) (Source, error) { return regularSource(s.host.ctx, p.repo, p.commit, file) }
+	id := func(file string) (string, error) { return ObjectID(s.host.ctx, p.repo, p.commit, file) }
+	return s.prepareWithReader(read, id, input, false)
+}
+
+// prepareWithReader runs the actual proof's prepare function with the selected
+// input reader; the case engine itself does not need to know its provenance.
+func (s *nativeSession) prepareWithReader(read func(string) (Source, error), id func(string) (string, error), input *string, directory bool) (json.RawMessage, error) {
 	h := s.host
 	prepare, err := h.spec.Get("prepare")
 	if err != nil {
@@ -294,15 +314,15 @@ func (s *nativeSession) prepare(p *CommittedProof, input *string) (json.RawMessa
 	}
 	args := h.rt.NewObject()
 	if err = args.Set("read", func(file string) (map[string]any, error) {
-		source, err := regularSource(h.ctx, p.repo, p.commit, file)
+		source, err := read(file)
 		if err != nil {
 			return nil, err
 		}
-		return jsSource(source), nil
+		return jsSourceForInput(source, directory), nil
 	}); err != nil {
 		return nil, err
 	}
-	if err = args.Set("id", func(file string) (string, error) { return ObjectID(h.ctx, p.repo, p.commit, file) }); err != nil {
+	if err = args.Set("id", id); err != nil {
 		return nil, err
 	}
 	if input != nil {
