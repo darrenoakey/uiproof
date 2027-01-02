@@ -32,9 +32,14 @@ async function observe(playwright, name, manifest) {
   try {
     browser = await playwright[name].launch({headless: true, timeout: 60000});
     phase = "primitives";
-    const broken = await primitives(browser, cases, expected);
+    const primitiveObservations = {};
+    const broken = await primitives(browser, cases, expected, (key, value) => {
+      if (Object.hasOwn(primitiveObservations, key)) throw new Error("duplicate primitive observation");
+      primitiveObservations[key] = value;
+    });
+    if (!Object.hasOwn(primitiveObservations, "strictOptionSelectedness") || !Object.hasOwn(primitiveObservations, "enterActivation")) throw new Error("missing engine-specific primitive observation");
     phase = "fixed";
-    const result = {version: browser.version(), primitives: {checked: Object.keys(cases).length, broken}, fixed: await attempt(browser, read("fixed.wasm"), wasmExec), faults: {}};
+    const result = {version: browser.version(), primitives: {checked: Object.keys(cases).length, broken, observations: primitiveObservations}, fixed: await attempt(browser, read("fixed.wasm"), wasmExec), faults: {}};
     let good = result.fixed.conforms && broken.length === 0;
     for (const fault of manifest.faults) {
       phase = `fault ${fault.name}`;
@@ -85,6 +90,7 @@ async function main() {
     save("w");
     console.log(`${name} ${seen.version ?? ""}: ${seen.status}${seen.because ? `, ${seen.because}` : ""}`);
     for (const {name, got} of seen.primitives?.broken ?? []) console.log(`  primitive "${name}" gave ${got}`);
+    if (seen.primitives?.observations) console.log(`  primitive engine observations ${JSON.stringify(seen.primitives.observations)}`);
     if (seen.fixed && !seen.fixed.conforms) console.log(`  failed at "${seen.fixed.failed}": ${seen.fixed.because}`);
     for (const [fault, {refused, failed}] of Object.entries(seen.faults ?? {})) console.log(`  fault ${fault}: ${refused ? `refused at "${failed}"` : "MISSED"}`);
   }
