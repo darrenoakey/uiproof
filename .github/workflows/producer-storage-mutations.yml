@@ -1,0 +1,38 @@
+name: UIProof original producer storage mutation differential
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  storage-operator-oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.15.0'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - name: Compare six original producer storage mutations
+        shell: bash
+        run: |
+          set -eu
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          node source/prove.mjs source/examples/native-storage-conformance.mjs --tree "$PWD" --out "$scratch/storage.json" --mutants
+          UIPROOF_STORAGE_MUTATION_ORACLE="$scratch/mutations.json" node --test --test-name-pattern='^a storage that breaks a promise is noticed by a case$' source/source.test.mjs
+          test -s "$scratch/storage.json" && test -s "$scratch/mutations.json"
+          UIPROOF_STORAGE_ORACLE="$scratch/storage.json" \
+          UIPROOF_STORAGE_MUTATION_ORACLE="$scratch/mutations.json" \
+          go test -v -count=1 -timeout=4m -run '^TestNativeOriginalStorageMutationControls$' ./internal/sourceproof
