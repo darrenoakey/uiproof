@@ -1,0 +1,60 @@
+name: UIProof producer physical confinement
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  confined-native-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - name: Test the actual pure-Go checker inside a minimal local image
+        shell: bash
+        run: |
+          set -eu
+          test "$(uname -m)" = x86_64
+          scratch="$(mktemp -d)"
+          image="uiproof-producer-confinement:$GITHUB_SHA"
+          cleanup() {
+            docker image rm "$image" >/dev/null 2>&1 || true
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          # Only public test code and the exact public dialog fixture enter
+          # the image; no checkout, repository metadata, credentials, or
+          # host mounts. No external image or runtime package is pulled.
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$scratch/launcher" ./internal/producerconfinement
+          CGO_ENABLED=0 go test -trimpath -c -o "$scratch/proof-tests" ./internal/sourceproof
+          mkdir -p "$scratch/fixture/internal/sourceproof" "$scratch/fixture/examples/dialog" "$scratch/fixture/source/examples"
+          cp examples/dialog/app.js "$scratch/fixture/examples/dialog/"
+          cp source/examples/dialog.mjs "$scratch/fixture/source/examples/"
+          cp source/bind.mjs source/explore.mjs source/primitives.mjs "$scratch/fixture/source/"
+          cat >"$scratch/Dockerfile" <<'DOCKERFILE'
+          FROM scratch
+          COPY launcher /launcher
+          COPY proof-tests /proof-tests
+          COPY fixture /fixture
+          WORKDIR /fixture/internal/sourceproof
+          ENTRYPOINT ["/launcher"]
+          DOCKERFILE
+          docker build --network none --no-cache --pull=false -t "$image" "$scratch"
+          # Keep Docker's default security policy and additionally constrain
+          # network, capabilities, filesystem, and the actual test process.
+          # The fixed launcher adds socket denial before any test runs.
+          docker run --rm --pull=never --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --user 65534:65534 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
+            "$image"
