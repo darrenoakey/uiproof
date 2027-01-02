@@ -47,6 +47,7 @@ type DirectoryResult struct {
 	Status string `json:"status"`
 	Problem string `json:"problem,omitempty"`
 	Strict bool `json:"strict"`
+	Clock *DirectoryClock `json:"clock,omitempty"`
 	Source DirectoryContent `json:"source"`
 	Modules map[string]DirectoryContent `json:"modules"`
 	Spec DirectoryContent `json:"spec"`
@@ -201,12 +202,24 @@ func RunDirectoryProof(ctx context.Context, dir, spec, kit string, opts Director
 	result.Spec = contentOf(reader.files[spec])
 	in := NativeCaseInput{SpecFile: spec, BinderFile: binder, Files: files, Strict: opts.Strict, directoryInput: true}
 	if opts.Clock != nil {
-		profile := &ClockPin{EpochMS: opts.Clock.EpochMS, TimeZone: opts.Clock.TimeZone, Locale: opts.Clock.Locale, WallClock: opts.Clock.WallClock}
+		// Copy the actual requested deterministic profile. The result records
+		// that exact input, not a host clock or a later caller mutation.
+		clock := *opts.Clock
+		if clock.EpochMS != nil {
+			epoch := *clock.EpochMS
+			clock.EpochMS = &epoch
+		}
+		if clock.WallClock != nil {
+			wall := *clock.WallClock
+			clock.WallClock = &wall
+		}
+		profile := &ClockPin{EpochMS: clock.EpochMS, TimeZone: clock.TimeZone, Locale: clock.Locale, WallClock: clock.WallClock}
 		in.clock, err = profile.validated()
 		if err != nil { return fail(err) }
 		in.clockProfileOnly = !profile.permitsWallClock()
 		in.clockZone, err = time.LoadLocation(profile.TimeZone)
 		if err != nil { return fail(err) }
+		result.Clock = &clock
 	}
 	session, err := openNativeSession(ctx, in, stderr)
 	if err != nil { return fail(err) }
