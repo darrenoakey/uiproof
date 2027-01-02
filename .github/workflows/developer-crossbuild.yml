@@ -1,0 +1,95 @@
+name: UIProof non-promoting public developer cross-build
+
+on:
+  push:
+    branches: [wip/kitt-standalone-developer-crossbuild-held]
+
+permissions:
+  contents: read
+
+jobs:
+  standalone-darwin-arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 34af5e923cba22f68aa297bc284bdd46d6dc0877
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - name: Actual developer-only arm64 Mach-O checker and build receipt
+        shell: bash
+        run: |
+          set -eu
+          source_commit=34af5e923cba22f68aa297bc284bdd46d6dc0877
+          source_tree=339717c3845bce89f01df55a37d50065e083d4ef
+          verify_source() {
+            test "$(git rev-parse HEAD)" = "$source_commit"
+            test "$(git rev-parse 'HEAD^{tree}')" = "$source_tree"
+            test -z "$(git status --porcelain --ignored --untracked-files=all)"
+          }
+          verify_source
+          export GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS=""
+          test "$(go version)" = "go version go1.27.0 linux/amd64"
+          # Only exact public go.mod/go.sum dependencies are downloaded.
+          # No cache add-on; the actual compiler phase is offline.
+          go mod download
+          go mod verify
+          verify_source
+          export GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 GOMAXPROCS=1 GOPROXY=off
+          out="$RUNNER_TEMP/uiproof-developer-arm64"
+          mkdir "$out"
+          go build -trimpath -buildvcs=false -mod=readonly -p=1 -o "$out/uiproof" ./cmd/uiproof
+          verify_source
+          python3 - "$out" "$source_commit" "$source_tree" <<'PY'
+          import hashlib, json, os, pathlib, shutil, struct, subprocess, sys
+          out=pathlib.Path(sys.argv[1])
+          binary=out/"uiproof"
+          raw=binary.read_bytes()
+          assert 0<len(raw)<150_000_000 and raw[:4]==b"\xcf\xfa\xed\xfe"
+          assert struct.unpack_from("<I",raw,4)[0]==0x0100000c
+          assert struct.unpack_from("<I",raw,12)[0]==2
+          info=subprocess.check_output(["go","version","-m",str(binary)],text=True).strip()
+          assert "\tpath\tgithub.com/darrenoakey/uiproof/cmd/uiproof" in info
+          assert "\tbuild\tGOOS=darwin" in info and "\tbuild\tGOARCH=arm64" in info
+          assert "\tbuild\tCGO_ENABLED=0" in info and "\tbuild\t-trimpath=true" in info
+          sha=lambda b: hashlib.sha256(b).hexdigest()
+          receipt={
+            "schema":"uiproof.development-build/1",
+            "source_commit":sys.argv[2],
+            "source_tree":sys.argv[3],
+            "command_module":"github.com/darrenoakey/uiproof/cmd/uiproof",
+            "go_version":"go1.27.0",
+            "platform":"darwin/arm64",
+            "build_host_platform":"linux/amd64",
+            "cgo_enabled":"0",
+            "build_flags":["-trimpath","-buildvcs=false","-mod=readonly","-p=1"],
+            "binary_format":"Mach-O 64-bit executable",
+            "binary_bytes":len(raw),
+            "binary_sha256":sha(raw),
+            "compiler_sha256":sha(pathlib.Path(shutil.which("go")).resolve().read_bytes()),
+            "build_information_sha256":sha(info.encode()),
+            "developer_only":True,
+            "workflow_run_id":os.environ["GITHUB_RUN_ID"],
+            "workflow_run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],
+          }
+          path=out/"build-receipt.json"
+          with path.open("x",encoding="utf-8") as file:
+            json.dump(receipt,file,sort_keys=True,indent=2)
+            file.write("\n")
+          print(json.dumps({"receipt_sha256":sha(path.read_bytes()),**receipt},sort_keys=True))
+          PY
+          # Only the public binary and its actual developer build receipt.
+          tar -C "$out" -czf "$RUNNER_TEMP/uiproof-developer-arm64.tar.gz" uiproof build-receipt.json
+          sha256sum "$RUNNER_TEMP/uiproof-developer-arm64.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: uiproof-developer-darwin-arm64
+          path: ${{ runner.temp }}/uiproof-developer-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: false
