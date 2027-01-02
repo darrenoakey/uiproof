@@ -1,0 +1,89 @@
+name: UIProof pinned browser profile observations (not strict conformance)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  exact-pinned-profile-observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.15.0'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Synthetic producer controls for the profile report verifier
+        run: node --test conformance/pinned-profile.test.mjs
+      - name: Observe exact pinned engine profiles (original strict run remains failing)
+        shell: bash
+        run: |
+          set -eu
+          node --version
+          go version
+          scratch="$(mktemp -d)"
+          modules="$GITHUB_WORKSPACE/conformance/node_modules"
+          owned_modules=0
+          cleanup() {
+            if test "$owned_modules" = 1; then rm -rf "$modules"; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          test ! -e "$modules" && test ! -L "$modules"
+          mkdir "$scratch/npm"
+          cp conformance/package.json conformance/package-lock.json "$scratch/npm/"
+          export npm_config_cache="$scratch/npm-cache"
+          npm ci --prefix "$scratch/npm" --ignore-scripts --no-audit --no-fund
+          mv "$scratch/npm/node_modules" "$modules"
+          owned_modules=1
+          # The repository's exact lock selects Playwright-core 1.65.1.
+          # The matching official prebuilt Linux/amd64 image already contains
+          # those engines and their dependencies. This is the OCI child
+          # manifest of v1.65.1-resolute, not a mutable tag or a host install.
+          # No system libraries or browser executables are installed here.
+          image='mcr.microsoft.com/playwright@sha256:a48a308f9c8cd1a7e01d7a23d1f4bc2b3ae23fd174e749534bb713a194e9a046'
+          test "$(id -u)" != 0
+          mkdir "$scratch/output"
+          docker pull --platform linux/amd64 "$image"
+          # The original stage and run commands retain their own clean
+          # checkout, busy-host, sealed-bundle and exact engine gates.
+          stage_output="$(node conformance/stage.mjs "$scratch/bundle")"
+          printf '%s\n' "$stage_output"
+          digest="$(printf '%s\n' "$stage_output" | awk '$1 == "bundle" {print $2}')"
+          printf '%s\n' "$digest" | grep -Eq '^[a-f0-9]{64}$'
+          set +e
+          # The sealed bundle is read-only and no checkout, host cache,
+          # token, environment file or Docker socket is mounted. The fixed
+          # host fixture serves its own loopback inside the isolated network.
+          # Docker's default seccomp remains in force. Missing browser support
+          # is an actual no-verdict/failure, never an elevated fallback.
+          docker run --rm --pull=never --platform linux/amd64 \
+            --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true \
+            --user "$(id -u):$(id -g)" --shm-size 512m \
+            --tmpfs /tmp:rw,nosuid,nodev,size=2g,mode=1777 \
+            --env HOME=/tmp --env PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+            --mount "type=bind,src=$scratch/bundle,dst=/bundle,readonly" \
+            --mount "type=bind,src=$scratch/output,dst=/output" \
+            --entrypoint /bin/sh "$image" -ec 'node --version; exec node "$@"' sh \
+            /bundle/run.mjs --digest "$digest" --out /output/report.json
+          status=$?
+          set -e
+          # This separate profile job never replaces the original strict
+          # all-browser workflow. The original run must really fail at the
+          # exact known Firefox divergences, not pass or become unobserved.
+          printf 'original strict browser exit=%s\n' "$status"
+          test "$status" -eq 1
+          test -f "$scratch/output/report.json"
+          node conformance/pinned-profile.mjs --report "$scratch/output/report.json" --digest "$digest" --commit "$GITHUB_SHA" --strict-exit "$status"
