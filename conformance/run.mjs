@@ -28,13 +28,16 @@ async function observe(playwright, name, manifest) {
   const {cases, expected} = await import("./contract.mjs");
   const read = (file) => readFileSync(path.join(here, file));
   const wasmExec = read("wasm_exec.js");
-  let browser;
+  let browser, phase = "launch";
   try {
     browser = await playwright[name].launch({headless: true, timeout: 60000});
+    phase = "primitives";
     const broken = await primitives(browser, cases, expected);
+    phase = "fixed";
     const result = {version: browser.version(), primitives: {checked: Object.keys(cases).length, broken}, fixed: await attempt(browser, read("fixed.wasm"), wasmExec), faults: {}};
     let good = result.fixed.conforms && broken.length === 0;
     for (const fault of manifest.faults) {
+      phase = `fault ${fault.name}`;
       const seen = await attempt(browser, read(`${fault.name}.wasm`), wasmExec);
       const refused = !seen.conforms && seen.failed === fault.step;
       result.faults[fault.name] = {refused, expected: fault.step, failed: seen.failed, because: seen.because};
@@ -42,7 +45,7 @@ async function observe(playwright, name, manifest) {
     }
     return {status: good ? "conforms" : "does not conform", ...result};
   } catch (error) {
-    return {status: "not observed", because: String(error.message).split("\n")[0]};
+    return {status: "not observed", because: `${phase}: ${String(error.message).split("\n")[0]}`};
   } finally {
     await browser?.close();
   }
