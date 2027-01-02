@@ -1,0 +1,49 @@
+name: UIProof original producer differential
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  four-oracles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.15.0'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.0'
+          cache: false
+      - name: Produce four original public proof oracles and compare actual native evidence
+        shell: bash
+        run: |
+          set -eu
+          node --version
+          go version
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          # Original producer CLI and fixtures. Only the dialog test
+          # requires the exact committed source identity; the other three
+          # native tests explicitly compare ordinary tree source identities.
+          node source/prove.mjs source/examples/dialog.mjs --repo "$PWD" --commit "$GITHUB_SHA" --out "$scratch/dialog.json" --mutants
+          node source/prove.mjs source/examples/native-coverage-conformance.mjs --tree "$PWD" --out "$scratch/coverage.json" --mutants
+          node source/prove.mjs source/examples/native-storage-conformance.mjs --tree "$PWD" --out "$scratch/storage.json" --mutants
+          node source/prove.mjs source/examples/native-module-coverage-conformance.mjs --tree "$PWD" --out "$scratch/module.json" --mutants
+          for oracle in dialog coverage storage module; do
+            test -s "$scratch/$oracle.json"
+          done
+          UIPROOF_PRODUCER_ORACLE="$scratch/dialog.json" \
+          UIPROOF_COVERAGE_ORACLE="$scratch/coverage.json" \
+          UIPROOF_STORAGE_ORACLE="$scratch/storage.json" \
+          UIPROOF_MODULE_COVERAGE_ORACLE="$scratch/module.json" \
+          go test -v -count=1 -timeout=4m -run '^TestNative(ProducerDialogDifferential|CoverageNonemptyProducerDifferential|OriginalStorageContractDifferential|ActualClassModuleCoverageDifferential)$' ./internal/sourceproof
