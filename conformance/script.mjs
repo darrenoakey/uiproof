@@ -166,7 +166,7 @@ export async function attempt(browser, wasm, wasmExec) {
 
 // primitives runs the contract that source proofs rely on against the engine's
 // own document, and returns the promises it does not keep.
-export async function primitives(browser, cases, expected) {
+export async function primitives(browser, cases, expected, observe = () => {}) {
   const broken = [];
   const casesContext = await browser.newContext();
   try {
@@ -182,6 +182,9 @@ export async function primitives(browser, cases, expected) {
         document.body.replaceChildren(root);
         return run(document, root, AbortController, MutationObserver, Option, () => new Promise((done) => setTimeout(done, 50)), (element, value) => window.__uiproofEdit(element.id, value), () => new Promise((done) => requestAnimationFrame(done)));
       })()`));
+      if (name === "an option reflects its own disabled attribute without changing its selected choice") {
+        observe("strictOptionSelectedness", JSON.parse(got));
+      }
       if (got !== JSON.stringify(expected[name])) broken.push({name, got});
     }
   } finally {
@@ -236,6 +239,16 @@ export async function primitives(browser, cases, expected) {
       const stop = document.querySelector("#uiproof-focus-stop");
       return [document.activeElement === stop, stop.disabled, window.__uiproofFocusedDisable];
     });
+    // The portable activation contract is one ordered keydown/keypress/click
+    // and a disabled control afterwards. Focus and target keyup timing differ
+    // by engine, so record the full actual trace without claiming it portable.
+    // The original strict timing observation below remains an independent
+    // gate; its Firefox failure is not converted into a pass.
+    const activation = [["keydown",true,false],["keypress",true,false],["click",true,false]];
+    const activationEvents = actual[2].filter(([kind]) => ["keydown","keypress","click"].includes(kind));
+    const commonActivation = actual[1] === true && JSON.stringify(activationEvents) === JSON.stringify(activation);
+    observe("enterActivation", {commonActivation, actual});
+    if (!commonActivation) broken.push({name: "one real Enter activates and disables the native button exactly once", got: JSON.stringify(actual)});
     const prefix = [["keydown",true,false],["keypress",true,false],["click",true,false],["keyup",true,true]];
     const suffix = actual[2].slice(prefix.length);
     const later = actual[0] ? suffix.length === 0 : JSON.stringify(suffix) === JSON.stringify([["blur",false,true],["focusout",false,true]]);
