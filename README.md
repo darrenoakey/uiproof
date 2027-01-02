@@ -9,14 +9,57 @@ a trace. A limit, unsupported operation or unbound assertion is not a pass.
 
 Two complementary paths are included:
 
-- **Native source proof:** execute an application's own committed JavaScript
+- **Native source proof:** execute an application's own JavaScript
   functions under a small checked document contract in the pure-Go verifier.
-  Consumers need no Node, browser or application server.
+  Consumers need no Git, Node, browser or application server.
 - **Go transition proof and build gate:** verify scalar transition rules with
   a pinned GoProof checker, explore Given/When/Then scenarios over shared
   transition code, and compile the example only if the checks succeed.
 
 ## Quickstart: prove a real Details dialog with the native checker
+
+The standalone `uiproof prove` command reads ordinary files from an input
+directory. It needs no Git checkout, CI system, commit, pin, Node, browser,
+Playwright or server. Normal proof runs execute the declared scenarios,
+not deliberately faulty versions. Negative controls and physical browser
+conformance belong to UIProof's own testing.
+
+The source-branch example below builds the new command with Go 1.27. The
+previous published native artifacts implement the historical command, not
+this new CLI; a standalone binary has not yet been released.
+
+From the UIProof source directory:
+
+```sh
+work="$(mktemp -d)"
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$work/uiproof" ./cmd/uiproof
+mkdir -p "$work/input/examples/dialog" "$work/input/source/examples"
+cp examples/dialog/app.js "$work/input/examples/dialog/"
+cp source/examples/dialog.mjs "$work/input/source/examples/"
+cp source/bind.mjs source/explore.mjs source/primitives.mjs "$work/input/source/"
+"$work/uiproof" prove --root "$work/input" \
+  --spec source/examples/dialog.mjs --kit source --timeout 30s \
+  --out "$work/dialog-proof.json"
+```
+
+The ordinary input directory contains only application/specification/runtime
+files; it is not a repository. The two Details buttons must show their own
+name and size, selecting another item must replace visible content, and
+Close must hide the dialog. The receipt reports actual bounded explorations,
+source content digests and coverage. Exit 0 means the positive proof holds;
+exit 1 is an actual violation with a witness; exit 2 is no verdict. Unsupported
+operations and incomplete coverage are not passing proofs.
+
+Use the same command with your own ordinary input directory and proof
+specification. The checker does not know or care how you obtained those
+files. If a separate application or release gate needs provenance or
+artifact qualification, that is its responsibility outside UIProof.
+
+The engine verifies bounded source behaviour, not physical browser layout,
+native input, accessibility or application-server behaviour. Keep actual
+browser and end-to-end tests where those boundaries matter.
+
+## Historical qualified native.2 fixture (legacy command)
 
 **No Go build, Node, browser, Playwright or server is needed to run this
 example.** You need Git, curl and a SHA-256 utility on a supported macOS or
@@ -137,14 +180,10 @@ checker before executing the proof.
 The exact public example qualification was run on Linux amd64 and macOS
 arm64; all four released binaries have checked build identities. This is
 bounded source evidence, not physical browser, layout or application-server
-verification. For other applications, use their exact approved committed
-source/specification and externally reviewed pin; production gate runners
-should verify the release binary and qualification, restrict the native
-process to the exact Git objects and owned scratch, and fail closed on
-unavailable proof obligations. Run real browser tests where layout, native
+verification. These are historical committed-source qualification records, not requirements of the standalone command. Run real browser tests where layout, native
 input, accessibility or end-to-end integration matters.
 
-## Native committed-source checker
+## Historical committed-source artifact records
 
 The native verifier executes actual reviewed source proof modules and the
 application's committed JavaScript in an in-process pure-Go ECMAScript
@@ -154,8 +193,7 @@ and only the exact matching externally verified proof pin can yield a
 qualified verdict. Developer builds and developer partition modes remain
 explicitly no verdict.
 
-For an application of your own, use its independently verified actual commit,
-proof pin digest and enrolled proof name:
+The former committed-source consumer used the following legacy invocation:
 
 ```sh
 ./uiproof-source --repo /path/to/application --commit <full-commit> \
@@ -180,15 +218,7 @@ source, qualification and binaries are unchanged. The newer qualified
 adds bounded option disabledness and field placeholder reflection in
 primitive contract /20, with separately verified native qualification.
 
-For a new application, choose a qualified edition from the
-[release list](https://github.com/darrenoakey/uiproof/releases), verify its
-reviewed artifact manifest and executable digests, and enroll a separately
-reviewed proof pin matching that edition's semantic qualification. Do not
-reuse the older demonstration pin with a newer binary, or derive an
-expected pin digest from the candidate under test. The historical .2
-quickstart above intentionally keeps its exact, independently qualified
-fixture and artifact; its commands and expected receipt are not a moving
-version example.
+These historical artifacts remain unchanged; their proof pins do not apply to the new ordinary-directory command.
 
 ## Producer-only Details dialog reference
 
@@ -270,15 +300,13 @@ speedup claim or promise of full verification parity.
 
 ## Native source checker scope
 
-The native Go committed-source checker consumes an exact externally pinned
-Git commit and proof pin. Qualified releases certify only the admitted
-committed-source obligations under their verified manifest; unqualified
-development evidence, refused operations and incomplete coverage never
-become a verdict. Its CLI does not yet implement the producer's optional
-`--findings` or direct `--tree` invocation. Those remain explicit unsupported
-native options rather than a claim of complete command-line parity; the
-separate producer reference still supports them. The consumer never
-invokes that producer, Node, Playwright or a browser as a fallback.
+The standalone Go checker executes actual JavaScript source and the declared
+bounded positive scenarios through the checked primitive runtime. It reports
+actual file and module content hashes, not repository or release identities.
+It refuses unsupported operations, unbound assertions and incomplete
+execution. Historical committed-source and producer-only commands have
+different input and evidence formats; they are not required for normal
+standalone usage. No fallback invokes Node, Playwright or a browser.
 
 ## Development
 
@@ -295,8 +323,10 @@ Go unit tests that do not require the pinned scalar checker:
 go test ./async/... ./spec ./examples/session/app
 ```
 
-On the supported platform after `out/uiproof setup`, the complete Go suite is
-`go test ./...`. The optional [browser conformance lane](conformance/README.md)
+The producer's ordinary native engine tests run in standard hosted CI.
+The physically isolated runtime test and differential oracles require their
+own actual confinement and producer evidence; ordinary-host results alone
+cannot qualify those boundaries. The optional [browser conformance lane](conformance/README.md)
 requires Node, the pinned Playwright dependency, installed matching engines,
 and a clean checkout to stage the bundle; it is separate from consumer proof.
 
