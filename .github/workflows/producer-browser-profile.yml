@@ -2,7 +2,9 @@ name: UIProof pinned browser profile observations (not strict conformance)
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-uiproof-browser-profile-20270102
   pull_request:
     branches: [main]
 
