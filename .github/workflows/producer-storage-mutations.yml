@@ -2,7 +2,9 @@ name: UIProof original producer storage mutation differential
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-storage-mutation-oracle-20270102
   pull_request:
     branches: [main]
 
