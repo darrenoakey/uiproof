@@ -4,7 +4,7 @@
 // states the same promises as cases, which UIProof's own browser lane checks.
 import {Refusal} from "./bind.mjs";
 
-export const VERSION = "uiproof.primitives/20";
+export const VERSION = "uiproof.primitives/21";
 const CAN_BE_DISABLED = ["button", "input", "textarea", "select"];
 const complexSelectMode = (state) => [...state.attributes.keys()].some((name) => /^(?:multiple|size)$/i.test(name));
 const FOLLOWING = 4, PRECEDING = 2;
@@ -608,22 +608,20 @@ export function create(refuse = (why) => new Refusal(why), own = [], {removalBlu
   };
   const writeOptionDisabled = (node, value) => {
     const select = path(node).findLast((one) => of(one).tag === "select");
-    // Chromium and WebKit retain an existing choice even when it becomes
-    // disabled. With all options disabled and no choice, enabling one chooses
-    // that newly available option. Do not guess the result of an explicitly
-    // deselected select that already contains an enabled option.
-    let choose = false;
+    // The engines retain an existing choice even when it becomes disabled.
+    // With no choice and all options disabled, Chromium and WebKit select a
+    // newly enabled option; Firefox did not. Refuse before changing state.
+    // Do not guess an explicitly deselected select that is already selectable.
     if (select) {
       const state = of(select);
       if (complexSelectMode(state)) throw refuse(`disabled options of this select are not in ${VERSION}`);
       if (!state.chosen) {
         const now = offered(select);
         if (!now.includes(node) || now.some((one) => !of(one).attributes.has("disabled"))) throw refuse(`changing disabledness of an otherwise selectable select with no choice is not in ${VERSION}`);
-        choose = value === null;
+        if (value === null) throw refuse(`automatic selection when an all-disabled select is re-enabled is not portable in ${VERSION}`);
       }
     }
     if (value === null) of(node).attributes.delete("disabled"); else of(node).attributes.set("disabled", value);
-    if (choose) of(select).chosen = node;
   };
   const writeAttribute = (node, name, value) => {
     const self = of(node);
