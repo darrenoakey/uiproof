@@ -136,3 +136,19 @@ func TestOrdinaryDirectoryReaderRefusesUnsafePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryProofWithQuotedKitPath(t *testing.T) {
+	root := directoryDialogFixture(t)
+	kit := `runtime-"quoted"`
+	if err := os.Rename(filepath.Join(root, "source"), filepath.Join(root, kit)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	proof := kit + "/examples/dialog.mjs"
+	result, err := RunDirectoryProof(ctx, root, proof, kit, DirectoryOptions{}, io.Discard)
+	if err != nil || result.Status != "holds" || result.Spec.File != proof || !result.CoverageComplete {
+		t.Fatalf("ordinary quoted kit path was not bound exactly: %+v: %v", result, err)
+	}
+}
