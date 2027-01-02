@@ -20,6 +20,13 @@ const recorder = `
   const send = window.fetch;
   window.fetch = (...args) => {
     if (document.getElementById("row")?.disabled === false) lane.atRequest.push(look());
+    // The held-reply fixture requires two independent network requests for
+    // the very same resource, not the browser's default cache coalescing.
+    // Preserve the URL and all transport options except the cache mode.
+    // This measures reopened-row effects, not default-cache behavior.
+    if (args[0] === new URL("/children?row=activity", location.href).href) {
+      return send(args[0], {...args[1], cache: "no-store"});
+    }
     return send(...args);
   };
   window.addEventListener("uiproof-delivered", () => { lane.delivered += 1; });
