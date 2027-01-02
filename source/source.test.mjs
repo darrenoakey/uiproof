@@ -460,6 +460,7 @@ test("the storage contract keeps its own promises, in every order", async () => 
 test("a storage that breaks a promise is noticed by a case", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "uiproof-storage-")), text = readFileSync(path.join(import.meta.dirname, "storage.mjs"), "utf8").replace('"./bind.mjs"', JSON.stringify(path.join(import.meta.dirname, "bind.mjs")));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const evidence = {};
   for (const [i, [what, from, to]] of [
     ["a put keeps the object itself", "const copy = structuredClone(value);", "const copy = value;"],
     ["writers do not wait", "if (tx.over || waits(tx)) return [];", "if (tx.over) return [];"],
@@ -477,7 +478,11 @@ test("a storage that breaks a promise is noticed by a case", async (t) => {
       if (answers.length !== 1 || answers[0] !== JSON.stringify(storageExpected[name])) noticed.push(name);
     }
     assert.ok(noticed.length, what);
+    evidence[what] = noticed;
   }
+  // Optional producer-only differential evidence, after every original assertion.
+  const output = process.env.UIPROOF_STORAGE_MUTATION_ORACLE;
+  if (output) writeFileSync(output, JSON.stringify(evidence) + "\n", {flag: "wx"});
 });
 
 test("lines from inside an async function run as they are, once found", () => {
