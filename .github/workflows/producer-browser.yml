@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - wip/kitt-producer-browser-prebuilt-20270102
+      - wip/kitt-producer-browser-no-store-20270102
   pull_request:
     branches: [main]
 
