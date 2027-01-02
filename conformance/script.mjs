@@ -81,6 +81,16 @@ class Mismatch extends Error {}
 async function script(page, server) {
   const steps = [], pictures = {};
   let requests = 0, delivered = 0;
+  // Observe only counts for the actual local held-request endpoint.
+  // No URL, response body, extra request or waiting is added.
+  const childURL = new URL("/children", server.url).href;
+  let browserRequests = 0, browserRequestFailures = 0;
+  page.on("request", (request) => {
+    if (request.url().startsWith(childURL)) browserRequests += 1;
+  });
+  page.on("requestfailed", (request) => {
+    if (request.url().startsWith(childURL)) browserRequestFailures += 1;
+  });
   const twoFrames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const step = async (name, want, act, {silent = false} = {}) => {
     const before = await page.evaluate(() => lane.mutations);
@@ -97,7 +107,17 @@ async function script(page, server) {
     if (wrong.length) throw Object.assign(new Mismatch(wrong.join("; ")), {step: name, steps});
   };
   const click = () => page.click("#row", {timeout: WAIT});
-  const open = async () => { await click(); await server.arrived(++requests); };
+  const open = async () => {
+    await click();
+    try {
+      await server.arrived(++requests);
+    } catch (error) {
+      // The same timeout and the same not-observed failure. Only attach
+      // the counts already recorded at the instant of failure.
+      error.message += `; browser request events ${browserRequests}, browser request failures ${browserRequestFailures}, server arrivals ${server.urls.length}`;
+      throw error;
+    }
+  };
   const deliver = (n) => async () => {
     server.deliver(n);
     delivered += 1;
