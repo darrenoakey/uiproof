@@ -2,7 +2,9 @@ name: UIProof original producer differential
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - wip/kitt-producer-four-oracles-20270102
   pull_request:
     branches: [main]
 
