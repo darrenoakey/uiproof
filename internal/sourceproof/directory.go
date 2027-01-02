@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -240,7 +241,8 @@ func RunDirectoryProof(ctx context.Context, dir, spec, kit string, opts Director
 		if err != nil || !v.IsString() { return fail(fmt.Errorf("actual proof boundary invalid")) }
 		result.Boundaries = append(result.Boundaries, v.String())
 	}
-	metadata, err := h.rt.EvalModuleContext(h.ctx, "uiproof-directory-metadata.mjs", `import {VERSION} from "./`+primitives+`";export {VERSION};`)
+	metadataEntry := "import {VERSION} from " + strconv.Quote("./"+primitives) + ";export {VERSION};"
+	metadata, err := h.rt.EvalModuleContext(h.ctx, "uiproof-directory-metadata.mjs", metadataEntry)
 	if err != nil { return fail(err) }
 	version, err := metadata.Get("VERSION")
 	if err != nil || !version.IsString() { return fail(fmt.Errorf("actual primitive version missing")) }
