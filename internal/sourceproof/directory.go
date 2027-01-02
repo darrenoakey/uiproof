@@ -21,7 +21,7 @@ const maxDirectoryFileBytes = 64 << 20
 // DirectoryClock is an optional deterministic clock profile, not an implicit
 // host clock. Without it, the existing engine refuses unsupported clock reads.
 type DirectoryClock struct {
-	EpochMS int64 `json:"epoch_ms"`
+	EpochMS *int64 `json:"epoch_ms"`
 	TimeZone string `json:"time_zone"`
 	Locale string `json:"locale"`
 	WallClock *bool `json:"wall_clock,omitempty"`
@@ -198,7 +198,7 @@ func RunDirectoryProof(ctx context.Context, dir, spec, kit string, opts Director
 	result.Spec = contentOf(reader.files[spec])
 	in := NativeCaseInput{SpecFile: spec, BinderFile: binder, Files: files, Strict: opts.Strict, directoryInput: true}
 	if opts.Clock != nil {
-		profile := &ClockPin{EpochMS: &opts.Clock.EpochMS, TimeZone: opts.Clock.TimeZone, Locale: opts.Clock.Locale, WallClock: opts.Clock.WallClock}
+		profile := &ClockPin{EpochMS: opts.Clock.EpochMS, TimeZone: opts.Clock.TimeZone, Locale: opts.Clock.Locale, WallClock: opts.Clock.WallClock}
 		in.clock, err = profile.validated()
 		if err != nil { return fail(err) }
 		in.clockProfileOnly = !profile.permitsWallClock()
