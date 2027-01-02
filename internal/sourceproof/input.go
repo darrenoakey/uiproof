@@ -3,6 +3,7 @@
 package sourceproof
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -60,7 +62,7 @@ func checkedSource(commit, file, blob string, raw []byte) (Source, error) {
 	return Source{Commit: commit, File: file, Blob: blob, Text: string(raw)}, nil
 }
 
-func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
+func gitCommand(ctx context.Context, repo string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "--literal-pathspecs", "-C", repo}, args...)...)
 	// Never inherit mutable Git routing/config/object environment from the
 	// consuming process. Local committed objects are sufficient; no fetch.
@@ -68,7 +70,11 @@ func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 		"LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}
+	return cmd
+}
 
+func git(ctx context.Context, repo string, args ...string) ([]byte, error) {
+	cmd := gitCommand(ctx, repo, args...)
 	data, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git %s: %w", args[0], err)
@@ -119,6 +125,103 @@ func ReadGit(ctx context.Context, repo, commit, file string) (Source, error) {
 		return Source{}, err
 	}
 	return checkedSource(commit, file, blob, raw)
+}
+
+// A batch request retains the exact regular-file identity independently
+// established by treeMembers. Its commit:path expression is resolved again
+// by git cat-file, and the returned bytes are independently checked.
+type gitBatchSourceRequest struct {
+	file string
+	blob string
+}
+
+// Restrict the line protocol to unambiguous ASCII paths. Any other lawful
+// path keeps the original ReadGit route, including every original check.
+// In particular, never interpolate a newline or argument-like data into
+// cat-file's input framing.
+func gitBatchPathSupported(file string) bool {
+	if validateFile(file) != nil {
+		return false
+	}
+	for i := 0; i < len(file); i++ {
+		c := file[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// readGitBatch uses the same sterile Git environment and exact committed
+// identity checks as ReadGit. A batch failure is a refusal, not a reason
+// to retry via another reader. No source or receipt is cached across proofs.
+func readGitBatch(ctx context.Context, repo, commit string, requests []gitBatchSourceRequest) ([]Source, error) {
+	if len(requests) == 0 {
+		return nil, nil
+	}
+	if err := verifyCommit(ctx, repo, commit); err != nil {
+		return nil, err
+	}
+	var input strings.Builder
+	for _, request := range requests {
+		if !gitBatchPathSupported(request.file) || !objectID.MatchString(request.blob) {
+			return nil, fmt.Errorf("invalid committed batch source request")
+		}
+		input.WriteString(commit)
+		input.WriteByte(':')
+		input.WriteString(request.file)
+		input.WriteByte('\n')
+	}
+	cmd := gitCommand(ctx, repo, "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(input.String())
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	return parseGitBatchSources(commit, requests, raw)
+}
+
+// cat-file --batch returns "<oid> blob <size>\n<raw bytes>\n" for each
+// request, in input order. Require the exact expected object identity, a
+// canonical decimal size, complete byte framing, independent SHA-1 and
+// UTF-8 validation, and EOF after the last response. Do not accept Git's
+// missing/ambiguous object records, partial output, or extra objects.
+func parseGitBatchSources(commit string, requests []gitBatchSourceRequest, raw []byte) ([]Source, error) {
+	sources := make([]Source, 0, len(requests))
+	for _, request := range requests {
+		lineEnd := bytes.IndexByte(raw, '\n')
+		if lineEnd < 0 {
+			return nil, fmt.Errorf("missing committed batch object header for %q", request.file)
+		}
+		fields := strings.Split(string(raw[:lineEnd]), " ")
+		if len(fields) != 3 || fields[0] != request.blob || fields[1] != "blob" {
+			return nil, fmt.Errorf("invalid committed batch object identity for %q", request.file)
+		}
+		size, err := strconv.ParseUint(fields[2], 10, 64)
+		if err != nil || strconv.FormatUint(size, 10) != fields[2] {
+			return nil, fmt.Errorf("invalid committed batch object size for %q", request.file)
+		}
+		raw = raw[lineEnd+1:]
+		if size >= uint64(len(raw)) {
+			return nil, fmt.Errorf("truncated committed batch object for %q", request.file)
+		}
+		n := int(size)
+		if raw[n] != '\n' {
+			return nil, fmt.Errorf("invalid committed batch object delimiter for %q", request.file)
+		}
+		source, err := checkedSource(commit, request.file, request.blob, raw[:n])
+		if err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+		raw = raw[n+1:]
+	}
+	if len(raw) != 0 {
+		return nil, fmt.Errorf("unexpected extra committed batch output")
+	}
+	return sources, nil
 }
 
 // ReadTree is the explicit working-tree mode, never a fallback for ReadGit.
