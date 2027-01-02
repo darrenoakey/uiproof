@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -218,7 +219,12 @@ func committedVendor(ctx context.Context, repo, commit string, pin pinRecord) (m
 	if _, ok := members[ledgerFile]; !ok {
 		return nil, fmt.Errorf("ledger absent from committed kit")
 	}
-	files := map[string]PinnedModule{}
+	// The exact committed kit tree already binds each path to a regular
+	// blob. Resolve all unambiguously framed commit:path requests again in
+	// one Git batch, then retain the original independent digest checks.
+	// Lawful paths outside the line protocol use ReadGit unchanged.
+	var batch, fallback []gitBatchSourceRequest
+	expected := map[string]string{}
 	for relative, digest := range ledger.Files {
 		if err = validateFile(relative); err != nil {
 			return nil, err
@@ -231,14 +237,40 @@ func committedVendor(ctx context.Context, repo, commit string, pin pinRecord) (m
 		if !ok {
 			return nil, fmt.Errorf("ledger member missing: %q", relative)
 		}
-		source, err := ReadGit(ctx, repo, commit, full)
+		expected[full] = digest
+		request := gitBatchSourceRequest{file: full, blob: member.blob}
+		if gitBatchPathSupported(full) {
+			batch = append(batch, request)
+		} else {
+			fallback = append(fallback, request)
+		}
+	}
+	sort.Slice(batch, func(i, j int) bool { return batch[i].file < batch[j].file })
+	sources, err := readGitBatch(ctx, repo, commit, batch)
+	if err != nil {
+		return nil, err
+	}
+	for _, request := range fallback {
+		source, err := ReadGit(ctx, repo, commit, request.file)
 		if err != nil {
 			return nil, err
 		}
-		if source.Blob != member.blob || SHA256([]byte(source.Text)) != digest {
-			return nil, fmt.Errorf("committed ledger member drift: %q", relative)
+		sources = append(sources, source)
+	}
+	files := map[string]PinnedModule{}
+	for _, source := range sources {
+		digest, ok := expected[source.File]
+		member := members[source.File]
+		if !ok || source.Blob != member.blob || SHA256([]byte(source.Text)) != digest {
+			return nil, fmt.Errorf("committed ledger member drift: %q", source.File)
 		}
-		files[full] = PinnedModule{Text: source.Text, SHA256: digest}
+		if _, duplicate := files[source.File]; duplicate {
+			return nil, fmt.Errorf("duplicate committed ledger source %q", source.File)
+		}
+		files[source.File] = PinnedModule{Text: source.Text, SHA256: digest}
+	}
+	if len(files) != len(ledger.Files) {
+		return nil, fmt.Errorf("committed kit batch did not verify every ledger member")
 	}
 	return files, nil
 }
