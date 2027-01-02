@@ -1,0 +1,92 @@
+name: UIProof original producer browser conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  original-browser-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.15.0'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Actual pinned browser primitive and faulty host conformance
+        shell: bash
+        run: |
+          set -eu
+          node --version
+          go version
+          scratch="$(mktemp -d)"
+          modules="$GITHUB_WORKSPACE/conformance/node_modules"
+          owned_modules=0
+          cleanup() {
+            if test "$owned_modules" = 1; then rm -rf "$modules"; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          test ! -e "$modules" && test ! -L "$modules"
+          mkdir "$scratch/npm"
+          cp conformance/package.json conformance/package-lock.json "$scratch/npm/"
+          export npm_config_cache="$scratch/npm-cache"
+          npm ci --prefix "$scratch/npm" --ignore-scripts --no-audit --no-fund
+          mv "$scratch/npm/node_modules" "$modules"
+          owned_modules=1
+          export PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers"
+          # The repository's exact lock selects Playwright-core 1.65.1.
+          # Use its own pinned engine installer, not system browsers or
+          # privileged dependency installation. Missing support stays a
+          # real failure/no verdict, not a fallback or relaxed guard.
+          node "$modules/playwright-core/cli.js" install --only-shell chromium
+          node "$modules/playwright-core/cli.js" install firefox webkit
+          # The original stage and run commands retain their own clean
+          # checkout, busy-host, sealed-bundle and exact engine gates.
+          stage_output="$(node conformance/stage.mjs "$scratch/bundle")"
+          printf '%s\n' "$stage_output"
+          digest="$(printf '%s\n' "$stage_output" | awk '$1 == "bundle" {print $2}')"
+          printf '%s\n' "$digest" | grep -Eq '^[a-f0-9]{64}$'
+          set +e
+          node "$scratch/bundle/run.mjs" --digest "$digest" --out "$scratch/report.json"
+          status=$?
+          set -e
+          if test -f "$scratch/report.json"; then
+            node --input-type=module - "$scratch/report.json" "$digest" "$GITHUB_SHA" <<'JS'
+          import assert from "node:assert/strict";
+          import {readFileSync} from "node:fs";
+          const report=JSON.parse(readFileSync(process.argv[2],"utf8"));
+          console.log(JSON.stringify({schema:report.schema,status:report.status,bundle_sha256:report.bundle_sha256,commit:report.commit,engines:Object.fromEntries(Object.entries(report.engines).map(([name,r])=>[name,{version:r.version,status:r.status,primitives:r.primitives?.checked,broken:r.primitives?.broken?.length,conforms:r.fixed?.conforms,faults:r.faults,because:r.because}]))}));
+          assert.equal(report.schema,"uiproof.conformance/2");
+          assert.equal(report.status,"complete");
+          assert.equal(report.bundle_sha256,process.argv[3]);
+          assert.equal(report.commit,process.argv[4]);
+          assert.deepEqual(Object.keys(report.engines),["chromium","firefox","webkit"]);
+          for (const result of Object.values(report.engines)) {
+            assert.equal(result.status,"conforms");
+            assert.equal(result.fixed.conforms,true);
+            assert.ok(result.primitives.checked>0);
+            assert.equal(result.primitives.broken.length,0);
+            assert.deepEqual(Object.keys(result.faults),["noop-renderer","loaded-not-rendered","resource-key-only"]);
+            for (const fault of Object.values(result.faults)) {
+              assert.equal(fault.refused,true);
+              assert.equal(fault.failed,fault.expected);
+            }
+          }
+          JS
+          else
+            echo "No actual browser conformance receipt"
+            exit 2
+          fi
+          test "$status" = 0
